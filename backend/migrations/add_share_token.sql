@@ -13,7 +13,11 @@ WHERE share_token IS NOT NULL;
 -- Verify the changes
 \d tickets;
 
--- Optional: Generate share tokens for existing escalated tickets
+-- Optional: Generate share tokens for existing escalated tickets.
+-- URL-safe (I-08): base64url alphabet, no padding, 43 chars; same shape as Python's
+-- secrets.token_urlsafe(32). gen_random_bytes() needs pgcrypto.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 UPDATE tickets
-SET share_token = encode(gen_random_bytes(32), 'base64')
+SET share_token = translate(encode(gen_random_bytes(32), 'base64'), '+/=', '-_')
 WHERE status = 'ESCALATED' AND share_token IS NULL;

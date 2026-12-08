@@ -14,6 +14,7 @@ from app.database import get_db
 from app.models.ticket import Ticket
 from app.models.user import User, UserRole
 from app.models.tenant import Tenant
+from app.models.subscription import Subscription
 from app.routers.auth import get_current_user
 
 router = APIRouter()
@@ -56,29 +57,41 @@ async def list_all_tenants(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return all MSME tenants with aggregated stats."""
-    result = await db.execute(select(Tenant).order_by(Tenant.created_at.desc()))
-    tenants = result.scalars().all()
+    """Return all MSME tenants with aggregated stats (single query, D-07)."""
+    ticket_counts = (
+        select(Ticket.tenant_id.label("tid"), func.count(Ticket.id).label("n"))
+        .group_by(Ticket.tenant_id)
+        .subquery()
+    )
+    user_counts = (
+        select(User.tenant_id.label("tid"), func.count(User.id).label("n"))
+        .group_by(User.tenant_id)
+        .subquery()
+    )
+    result = await db.execute(
+        select(
+            Tenant,
+            Subscription.plan,
+            func.coalesce(ticket_counts.c.n, 0),
+            func.coalesce(user_counts.c.n, 0),
+        )
+        .outerjoin(Subscription, Subscription.tenant_id == Tenant.id)
+        .outerjoin(ticket_counts, ticket_counts.c.tid == Tenant.id)
+        .outerjoin(user_counts, user_counts.c.tid == Tenant.id)
+        .order_by(Tenant.created_at.desc())
+    )
 
     output = []
-    for t in tenants:
-        ticket_count = (await db.execute(
-            select(func.count(Ticket.id)).where(Ticket.tenant_id == t.id)
-        )).scalar() or 0
-
-        user_count = (await db.execute(
-            select(func.count(User.id)).where(User.tenant_id == t.id)
-        )).scalar() or 0
-
+    for t, plan, ticket_count, user_count in result.all():
         output.append(
             TenantSummary(
                 id=str(t.id),
                 name=t.name,
                 slug=t.slug,
-                plan="free",
+                plan=plan.value if plan is not None else "none",
                 is_active=t.is_active,
-                ticket_count=ticket_count,
-                user_count=user_count,
+                ticket_count=int(ticket_count),
+                user_count=int(user_count),
                 created_at=t.created_at.isoformat() if t.created_at else "",
             )
         )

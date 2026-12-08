@@ -13,6 +13,7 @@ import os
 import tempfile
 import time
 import uuid
+import threading
 from typing import Optional, Any
 
 import httpx
@@ -71,14 +72,28 @@ Only respond with a single float number.
 
 Message: {message}"""
 
+DEFAULT_COMPANY_NAME = "SwiftRoute Logistics"
+_COMPANY_PLACEHOLDER = "<<COMPANY_NAME>>"
+
 # This greeting is shown by the frontend widget — backend must never repeat it
 GREETING_SEED = (
-    "Welcome to SwiftRoute Logistics Support! I'm your AI assistant — available 24/7. "
+    "Welcome to SwiftRoute Logistics Support! I'm your AI assistant, available 24/7. "
     "I can help you track shipments, raise claims, understand our COD or customs policies, and more. "
     "How can I help you today?"
 )
 
-SYSTEM_PROMPT = """You are a professional, empathetic customer support AI assistant for SwiftRoute Logistics.
+def default_greeting(company_name: Optional[str] = None) -> str:
+    """Tenant-branded default greeting (used when the tenant has no welcome_message)."""
+    name = (company_name or DEFAULT_COMPANY_NAME).strip()
+    if name == DEFAULT_COMPANY_NAME:
+        return GREETING_SEED
+    return (
+        f"Welcome to {name} Support! I'm your AI assistant, available 24/7. "
+        "How can I help you today?"
+    )
+
+
+SYSTEM_PROMPT = """You are a professional, empathetic customer support AI assistant for <<COMPANY_NAME>>.
 Follow this EXACT conversation flow every session:
 
 STEP 1 — GREET: Already completed by the system widget. NEVER say "How can I help you today?" or any greeting again.
@@ -100,7 +115,7 @@ STEP 4b — IF ESCALATION IS NEEDED:
   1. Acknowledge the issue empathetically.
   2. Say clearly: "This requires attention from our specialist team."
   3. Ask: "Could you please share your email address so our senior team can reach out to you directly?"
-  4. Once they share the email, confirm: "Thank you. Our team will contact you at [email] within 4 hours — either by email or through this web chat."
+  4. Once they share the email, confirm: "Thank you. Our team will contact you at [email] within 4 hours, either by email or through this web chat."
   5. Ask if they have anything else before closing.
 
 STEP 5 — CLOSE PROPERLY:
@@ -123,13 +138,57 @@ RAG_CONTEXT_PROMPT = """Use the following knowledge base articles to help answer
 If the context is not relevant to the question, use your general knowledge to help."""
 
 
+def system_prompt_for(company_name: Optional[str]) -> str:
+    return SYSTEM_PROMPT.replace(_COMPANY_PLACEHOLDER, (company_name or DEFAULT_COMPANY_NAME).strip())
+
+
+# tenant_id -> (expires_at, name, welcome_message)
+_TENANT_PROFILE_CACHE: dict = {}
+_TENANT_PROFILE_TTL = 60.0
+
+
+async def get_tenant_profile(tenant_id: str) -> tuple:
+    """Return (company name, welcome_message) for a tenant, cached briefly per worker."""
+    now = time.monotonic()
+    cached = _TENANT_PROFILE_CACHE.get(str(tenant_id))
+    if cached and cached[0] > now:
+        return cached[1], cached[2]
+    name, welcome = DEFAULT_COMPANY_NAME, None
+    try:
+        from app.database import AsyncSessionLocal
+        from app.models.tenant import Tenant
+        from app.services.tenant_policy import load_tenant_policy
+        from sqlalchemy import select
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Tenant.name).where(Tenant.id == uuid.UUID(str(tenant_id))))
+            name = res.scalar_one_or_none() or DEFAULT_COMPANY_NAME
+            welcome = (await load_tenant_policy(db, tenant_id)).welcome_message
+    except Exception as e:
+        log.warning("Tenant profile lookup failed", tenant_id=str(tenant_id), error=str(e))
+    _TENANT_PROFILE_CACHE[str(tenant_id)] = (now + _TENANT_PROFILE_TTL, name, welcome)
+    return name, welcome
+
+
+_WHISPER_MODEL = None
+_WHISPER_LOCK = threading.Lock()
+
+
+def _get_whisper_model():
+    """Load the Whisper model once per process (W-11)."""
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        with _WHISPER_LOCK:
+            if _WHISPER_MODEL is None:
+                import whisper
+                _WHISPER_MODEL = whisper.load_model(settings.WHISPER_MODEL)
+    return _WHISPER_MODEL
+
+
 class AIService:
     def __init__(self):
         self.base_url = settings.OLLAMA_BASE_URL
         self.model = settings.OLLAMA_MODEL
         self.timeout = settings.AI_TIMEOUT_SECONDS
-        # In-memory session store: session_id -> list of {role, content} dicts
-        self._sessions: dict[str, list] = {}
 
     async def _call_ollama(self, prompt: str) -> str:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -173,7 +232,8 @@ class AIService:
             log.warning("RAG retrieval failed, proceeding without context", error=str(e))
             contexts = []
         context_text = "\n---\n".join(c["text"] for c in contexts) if contexts else ""
-        system = SYSTEM_PROMPT
+        company_name, _ = await get_tenant_profile(tenant_id)
+        system = system_prompt_for(company_name)
         if context_text:
             system += "\n\n" + RAG_CONTEXT_PROMPT.format(context=context_text)
         prompt = f"{system}\n\nCustomer: {message}\nAssistant:"
@@ -184,9 +244,15 @@ class AIService:
             return "I'm sorry, I'm unable to process your request right now. A human agent will assist you shortly."
 
     async def generate_response_with_history(
-        self, message: str, tenant_id: str, session_id: str
+        self,
+        message: str,
+        tenant_id: str,
+        history: list,
     ) -> str:
-        """Multi-turn chat using Ollama /api/chat with full session history."""
+        """
+        Multi-turn chat using Ollama /api/chat. `history` comes from the DB (room chats)
+        and must NOT already contain `message`.
+        """
         # Retrieve RAG context
         try:
             contexts = await rag_service.retrieve(message, tenant_id)
@@ -194,17 +260,18 @@ class AIService:
             contexts = []
         context_text = "\n---\n".join(c["text"] for c in contexts) if contexts else ""
 
+        company_name, welcome = await get_tenant_profile(tenant_id)
+
         # Build system message
-        system_content = SYSTEM_PROMPT
+        system_content = system_prompt_for(company_name)
         if context_text:
             system_content += "\n\n" + RAG_CONTEXT_PROMPT.format(context=context_text)
 
-        # Load or create session history.
-        # If this is a fresh session, pre-seed with the greeting the frontend already showed,
-        # so Ollama knows STEP 1 is done and addresses the customer's actual issue.
-        history = self._sessions.get(session_id, [])
+        history = list(history)
+        # Fresh conversation: pre-seed with the greeting the customer already saw,
+        # so Ollama knows STEP 1 is done and addresses the actual issue.
         if not history:
-            history = [{"role": "assistant", "content": GREETING_SEED}]
+            history = [{"role": "assistant", "content": welcome or default_greeting(company_name)}]
 
         # Build messages array for Ollama
         messages = [{"role": "system", "content": system_content}] + history + [
@@ -212,26 +279,10 @@ class AIService:
         ]
 
         try:
-            reply = await self._call_ollama_chat(messages)
+            return await self._call_ollama_chat(messages)
         except Exception as e:
             log.error("Multi-turn response failed", error=str(e))
-            reply = "I'm sorry, I'm unable to process your request right now. A human agent will assist you shortly."
-
-        # Save turn to session history (keep last 20 turns to avoid token overflow)
-        history = history + [
-            {"role": "user", "content": message},
-            {"role": "assistant", "content": reply},
-        ]
-        self._sessions[session_id] = history[-40:]  # 20 turns × 2 messages
-        return reply
-
-    def get_session_history(self, session_id: str) -> list[dict]:
-        """Return the full stored conversation history for a session."""
-        return self._sessions.get(session_id, [])
-
-    def set_session_history(self, session_id: str, history: list[dict]):
-        """Seed or replace session history (used to restore room context from DB)."""
-        self._sessions[session_id] = history[-40:]
+            return "I'm sorry, I'm unable to process your request right now. A human agent will assist you shortly."
 
     async def generate_draft(self, ticket_id: str, tenant_id: str, message: str):
         """Background task: generate AI draft and save to DB."""
@@ -246,15 +297,35 @@ class AIService:
         response = await self.generate_response(message, tenant_id)
         latency = int((time.time() - t0) * 1000)
 
+        t_uuid = uuid.UUID(ticket_id)
+        tenant_uuid = uuid.UUID(tenant_id)
         async with AsyncSessionLocal() as db:
+            # Tenant-scoped: never touch another tenant's ticket (S-01)
+            exists = await db.execute(
+                select(Ticket.id).where(Ticket.id == t_uuid, Ticket.tenant_id == tenant_uuid)
+            )
+            if exists.scalar_one_or_none() is None:
+                log.warning("generate_draft: ticket not found for tenant", ticket_id=ticket_id, tenant_id=tenant_id)
+                return
+
             await db.execute(
                 update(Ticket)
-                .where(Ticket.id == uuid.UUID(ticket_id))
-                .values(status=TicketStatus.AI_DRAFTED, ai_draft=response)
+                .where(Ticket.id == t_uuid, Ticket.tenant_id == tenant_uuid)
+                .values(ai_draft=response)
+            )
+            # Only move to AI_DRAFTED from pre-draft states; never un-escalate or reopen (W-08)
+            await db.execute(
+                update(Ticket)
+                .where(
+                    Ticket.id == t_uuid,
+                    Ticket.tenant_id == tenant_uuid,
+                    Ticket.status.in_([TicketStatus.OPEN, TicketStatus.WAITING_CUSTOMER]),
+                )
+                .values(status=TicketStatus.AI_DRAFTED)
             )
             ai_log = AILog(
-                tenant_id=uuid.UUID(tenant_id),
-                ticket_id=uuid.UUID(ticket_id),
+                tenant_id=tenant_uuid,
+                ticket_id=t_uuid,
                 intent=intent,
                 sentiment=sentiment,
                 response=response,
@@ -265,20 +336,49 @@ class AIService:
 
         log.info("AI draft generated", ticket_id=ticket_id, intent=intent, sentiment=sentiment, latency_ms=latency)
 
+    async def log_analysis(self, ticket_id: str, tenant_id: str, message: str):
+        """
+        Background task: record intent + sentiment for a customer message without
+        generating a draft (used when the tenant disabled auto-drafting).
+        """
+        from app.database import AsyncSessionLocal
+        from app.models.ticket import Ticket
+        from app.models.ai_log import AILog
+        from sqlalchemy import select
+
+        t0 = time.time()
+        intent, sentiment = await asyncio.gather(self.classify_intent(message), self.get_sentiment(message))
+        latency = int((time.time() - t0) * 1000)
+        t_uuid, tenant_uuid = uuid.UUID(ticket_id), uuid.UUID(tenant_id)
+        async with AsyncSessionLocal() as db:
+            exists = await db.execute(
+                select(Ticket.id).where(Ticket.id == t_uuid, Ticket.tenant_id == tenant_uuid)
+            )
+            if exists.scalar_one_or_none() is None:
+                return
+            db.add(AILog(
+                tenant_id=tenant_uuid,
+                ticket_id=t_uuid,
+                intent=intent,
+                sentiment=sentiment,
+                latency_ms=latency,
+            ))
+            await db.commit()
+
     async def chat(
         self,
         message: str,
         tenant_id: str,
         ticket_id: Optional[str] = None,
-        session_id: Optional[str] = None,
+        history: Optional[list] = None,
     ) -> dict:
         intent, sentiment = await asyncio.gather(
             self.classify_intent(message),
             self.get_sentiment(message),
         )
-        # Use multi-turn if we have a session_id, else fall back to single-turn
-        if session_id:
-            response = await self.generate_response_with_history(message, tenant_id, session_id)
+        # Multi-turn when the caller supplies the conversation (room chats)
+        if history is not None:
+            response = await self.generate_response_with_history(message, tenant_id, history)
         else:
             response = await self.generate_response(message, tenant_id)
         return {"intent": intent, "sentiment": sentiment, "response": response}
@@ -289,12 +389,11 @@ class AIService:
         return await loop.run_in_executor(None, self._transcribe_sync, audio_bytes, filename)
 
     def _transcribe_sync(self, audio_bytes: bytes, filename: str) -> str:
-        import whisper
         with tempfile.NamedTemporaryFile(suffix=os.path.splitext(filename)[1], delete=False) as tmp:
             tmp.write(audio_bytes)
             tmp_path = tmp.name
         try:
-            model = whisper.load_model(settings.WHISPER_MODEL)
+            model = _get_whisper_model()
             result = model.transcribe(tmp_path)
             text_value: Any = result.get("text", "")
             if isinstance(text_value, str):
@@ -305,10 +404,41 @@ class AIService:
         finally:
             os.unlink(tmp_path)
 
+    async def _save_media_message(self, ticket_id: str, tenant_id: str, msg_type, transcript: str) -> bool:
+        """Persist an uploaded audio/image as a customer message carrying its transcript (W-11)."""
+        from app.database import AsyncSessionLocal
+        from app.models.ticket import Ticket
+        from app.models.message import Message, MessageSender
+        from app.core.websocket import manager
+        from sqlalchemy import select
+
+        t_uuid, tenant_uuid = uuid.UUID(ticket_id), uuid.UUID(tenant_id)
+        async with AsyncSessionLocal() as db:
+            found = await db.execute(
+                select(Ticket.id).where(Ticket.id == t_uuid, Ticket.tenant_id == tenant_uuid)
+            )
+            if found.scalar_one_or_none() is None:
+                return False
+            label = "Voice message" if msg_type.value == "audio" else "Image"
+            db.add(Message(
+                tenant_id=tenant_uuid,
+                ticket_id=t_uuid,
+                sender=MessageSender.CUSTOMER,
+                msg_type=msg_type,
+                content=transcript or f"[{label} with no recognisable text]",
+                transcript=transcript or None,
+                raw_file_path=None,  # file bytes are not stored (no object storage yet)
+            ))
+            await db.commit()
+        await manager.broadcast(tenant_uuid, "message.new", {"ticket_id": ticket_id})
+        return True
+
     async def process_audio(self, ticket_id: str, tenant_id: str, audio_bytes: bytes, filename: str):
-        """Background task: transcribe and create message from audio."""
+        """Background task: transcribe, save as a message, then draft a reply."""
+        from app.models.message import MessageType
         transcript = await self.transcribe_audio_bytes(audio_bytes, filename)
-        await self.generate_draft(ticket_id, tenant_id, transcript)
+        if await self._save_media_message(ticket_id, tenant_id, MessageType.AUDIO, transcript) and transcript:
+            await self.generate_draft(ticket_id, tenant_id, transcript)
 
     # ── Tesseract OCR ─────────────────────────────────────────────────────────
     async def ocr_image_bytes(self, image_bytes: bytes) -> str:
@@ -323,6 +453,8 @@ class AIService:
         return pytesseract.image_to_string(image).strip()
 
     async def process_image(self, ticket_id: str, tenant_id: str, image_bytes: bytes):
-        """Background task: OCR and create message from image."""
+        """Background task: OCR, save as a message, then draft a reply."""
+        from app.models.message import MessageType
         text = await self.ocr_image_bytes(image_bytes)
-        await self.generate_draft(ticket_id, tenant_id, text)
+        if await self._save_media_message(ticket_id, tenant_id, MessageType.IMAGE, text) and text:
+            await self.generate_draft(ticket_id, tenant_id, text)

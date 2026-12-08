@@ -1,10 +1,30 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from app.config import settings
 
+
+def async_database_url(raw: str) -> str:
+    """
+    Accept the plain `postgresql://` URLs hosted providers hand out (Neon, Supabase, ...)
+    and adapt them for asyncpg: force the async driver, translate libpq's `sslmode`
+    to asyncpg's `ssl`, and drop libpq-only options asyncpg would reject.
+    """
+    url = make_url(raw)
+    if url.drivername in ("postgres", "postgresql", "postgresql+psycopg2"):
+        url = url.set(drivername="postgresql+asyncpg")
+    if url.drivername == "postgresql+asyncpg":
+        query = dict(url.query)
+        if "sslmode" in query:
+            query.setdefault("ssl", query.pop("sslmode"))
+        query.pop("channel_binding", None)
+        url = url.set(query=query)
+    return url.render_as_string(hide_password=False)
+
+
 engine = create_async_engine(
-    settings.DATABASE_URL,
+    async_database_url(settings.DATABASE_URL),
     pool_size=settings.DATABASE_POOL_SIZE,
     max_overflow=20,
     echo=False,          # SQLAlchemy SQL logs suppressed; use structlog for app-level logging
@@ -44,4 +64,10 @@ async def init_db():
             await conn.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_tickets_share_token "
                 "ON tickets (share_token) WHERE share_token IS NOT NULL"
+            ))
+            # W-01: persisted embedding vectors + lookup index for per-source deletes
+            await conn.execute(text("ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS vector REAL[]"))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_embeddings_tenant_source "
+                "ON embeddings (tenant_id, source_type, source_id)"
             ))

@@ -43,6 +43,7 @@ class EscalationService:
         from app.models.ai_log import AILog
         from app.core.websocket import manager
         from app.services.email_service import EmailService
+        from app.services.tenant_policy import load_tenant_policy
         from sqlalchemy import select, update, func
         import datetime
 
@@ -51,11 +52,18 @@ class EscalationService:
         async with AsyncSessionLocal() as db:
             # Fetch ticket + customer
             t_res = await db.execute(
-                select(Ticket).where(Ticket.id == uuid.UUID(ticket_id))
+                select(Ticket).where(
+                    Ticket.id == uuid.UUID(ticket_id),
+                    Ticket.tenant_id == uuid.UUID(tenant_id),
+                )
             )
             ticket: Optional[Ticket] = t_res.scalar_one_or_none()
             if not ticket or ticket.status in (TicketStatus.ESCALATED, TicketStatus.CLOSED):
                 return
+
+            # Per-tenant policy (W-02): threshold + auto-escalate toggle
+            policy = await load_tenant_policy(db, tenant_id)
+            threshold = policy.escalation_threshold
 
             c_res = await db.execute(select(Customer).where(Customer.id == ticket.customer_id))
             customer: Optional[Customer] = c_res.scalar_one_or_none()
@@ -71,7 +79,7 @@ class EscalationService:
             sentiment = ai_log.sentiment if ai_log and ai_log.sentiment is not None else 0.0
 
             # Message frequency (msgs in last 10 min / 5 = normalised)
-            window = datetime.datetime.utcnow() - datetime.timedelta(minutes=10)
+            window = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)
             freq_res = await db.execute(
                 select(func.count()).where(
                     Message.ticket_id == ticket.id,
@@ -89,7 +97,25 @@ class EscalationService:
                 update(Ticket).where(Ticket.id == ticket.id).values(frustration_score=score)
             )
 
-            if score >= settings.ESCALATION_THRESHOLD and ticket.status != TicketStatus.ESCALATED:
+            if (
+                policy.auto_escalate_enabled
+                and score >= threshold
+                and ticket.status != TicketStatus.ESCALATED
+            ):
+                # W-09: escalate only if nobody escalated/closed it since we read it
+                changed = await db.execute(
+                    update(Ticket)
+                    .where(
+                        Ticket.id == ticket.id,
+                        Ticket.status.notin_([TicketStatus.ESCALATED, TicketStatus.CLOSED]),
+                    )
+                    .values(status=TicketStatus.ESCALATED)
+                    .execution_options(synchronize_session=False)
+                )
+                if not changed.rowcount:
+                    await db.commit()  # keep the new frustration score
+                    return
+
                 # Generate share token if not already present
                 if not ticket.share_token:
                     share_token = Ticket.generate_share_token()
@@ -99,18 +125,13 @@ class EscalationService:
                 else:
                     share_token = ticket.share_token
 
-                # Update ticket status to escalated
-                await db.execute(
-                    update(Ticket).where(Ticket.id == ticket.id).values(status=TicketStatus.ESCALATED)
-                )
-
                 # Create escalation log
                 esc_log = EscalationLog(
                     tenant_id=uuid.UUID(tenant_id),
                     ticket_id=ticket.id,
                     frustration_score=score,
                     sentiment_score=sentiment,
-                    reason=f"score={score:.2f} >= threshold={settings.ESCALATION_THRESHOLD}",
+                    reason=f"score={score:.2f} >= threshold={threshold}",
                 )
                 db.add(esc_log)
                 await db.commit()

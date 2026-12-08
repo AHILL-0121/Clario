@@ -1,15 +1,18 @@
+import asyncio
 import structlog
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.config import settings
 from app.database import init_db
 from app.core.startup import run_startup_checks, silence_noisy_loggers
+from app.core.rate_limit import limiter
+from app.core.websocket import manager
+from app.services.rag_service import backfill_kb_embeddings
 from app.routers import auth, tickets, customers, webhooks, ai, analytics, subscriptions, ws
 from app.routers import admin as admin_router, tenant_admin as tenant_admin_router
 
@@ -17,15 +20,20 @@ from app.routers import admin as admin_router, tenant_admin as tenant_admin_rout
 silence_noisy_loggers()
 
 log = structlog.get_logger()
-limiter = Limiter(key_func=get_remote_address)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await run_startup_checks(abort_on_db_fail=True)
     await init_db()
+    # Cross-worker WebSocket fan-out via Redis pub/sub (I-03)
+    await manager.start()
+    # Embed any KB articles that have no vectors yet (W-01); runs in the background
+    kb_backfill = asyncio.create_task(backfill_kb_embeddings())
     yield
     log.info("Shutting down…")
+    kb_backfill.cancel()
+    await manager.stop()
 
 
 app = FastAPI(
@@ -37,6 +45,7 @@ app = FastAPI(
 )
 
 # ── Middleware ──────────────────────────────────────────────────────────────
+# Per-route limits are applied with @limiter.limit(...) decorators (see app/core/rate_limit.py)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 

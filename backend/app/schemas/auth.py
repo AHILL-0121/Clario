@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from app.models.user import UserRole
 import uuid
 from datetime import datetime
@@ -6,9 +6,9 @@ from datetime import datetime
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str
-    full_name: str
-    tenant_name: str  # creates a new tenant
+    password: str = Field(min_length=8, max_length=72)  # bcrypt limit
+    full_name: str = Field(min_length=1, max_length=255)
+    tenant_name: str = Field(min_length=1, max_length=255)  # creates a new tenant
 
 
 class LoginRequest(BaseModel):

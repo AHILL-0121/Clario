@@ -1,8 +1,9 @@
 from pydantic import BaseModel
 from app.models.ticket import TicketStatus, TicketChannel
+from app.models.message import MessageType
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 
 class TicketCreate(BaseModel):
@@ -36,10 +37,32 @@ class TicketOut(BaseModel):
         from_attributes = True
 
 
+class PublicTicketOut(BaseModel):
+    """Customer-facing ticket view for /tickets/shared/{token} — no internal fields."""
+    id: uuid.UUID
+    subject: str
+    status: TicketStatus
+    channel: TicketChannel
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class MessageCreate(BaseModel):
+    """Staff-authored message. "ai"/"system" senders are server-only."""
     content: str
-    sender: str = "customer"
-    msg_type: str = "text"
+    # "customer" is kept so staff can log a customer message received out-of-band
+    # (phone/email); this is the path that triggers AI draft + escalation scoring.
+    sender: Literal["agent", "customer"] = "agent"
+    msg_type: MessageType = MessageType.TEXT
+
+
+class PublicMessageCreate(BaseModel):
+    """Customer message via share token. Sender is always forced to CUSTOMER server-side."""
+    content: str
+    sender: Optional[str] = None  # ignored; accepted for backward compatibility
+    msg_type: Literal["text"] = "text"
 
 
 class MessageOut(BaseModel):
