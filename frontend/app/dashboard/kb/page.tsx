@@ -1,168 +1,248 @@
 "use client"
 import { useEffect, useState } from "react"
-import { motion } from "framer-motion"
-import { BookOpen, Plus, Trash2, Loader2 } from "lucide-react"
-import axios from "axios"
-import { useAuthStore } from "@/lib/store"
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+import useSWR from "swr"
+import { Check, Loader2, Plus, Search, Trash2 } from "lucide-react"
+import { api } from "@/lib/api"
+import { errorMessage, toast } from "@/hooks/useToast"
+import { cn, formatDate } from "@/lib/utils"
+import { Button, Card, EmptyState, ErrorBanner, Input, PageHeader, Textarea } from "@/components/app/ui"
 
 interface KBEntry {
   id: string
   title: string
   content: string
-  source_type: string
+  source_type?: string
   created_at: string
-  updated_at: string
+  updated_at?: string
 }
 
+const NEW = "new"
+
+/** Two-pane editor (plan/sampleUI.html): article list on the left, the selected article on the right. */
 export default function KBPage() {
-  const { token } = useAuthStore()
-  const headers = { Authorization: `Bearer ${token}` }
+  const { data: entries, isLoading, error, mutate } = useSWR("kb", () => api.get<KBEntry[]>("/api/tenant-admin/kb").then((r) => r.data))
 
-  const [entries, setEntries] = useState<KBEntry[]>([])
-  const [loading, setLoading] = useState(true)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [draft, setDraft] = useState({ title: "", content: "" })
+  const [filter, setFilter] = useState("")
   const [saving, setSaving] = useState(false)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ title: "", content: "" })
-  const [error, setError] = useState("")
+  const [formError, setFormError] = useState("")
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
+  const current = selected && selected !== NEW ? entries?.find((e) => e.id === selected) : undefined
+  const dirty = selected === NEW ? !!(draft.title.trim() || draft.content.trim()) : !!current && (draft.title !== current.title || draft.content !== current.content)
+
+  // Open the newest article once the list arrives.
   useEffect(() => {
-    axios.get(`${API}/api/tenant-admin/kb`, { headers })
-      .then(r => setEntries(r.data))
-      .finally(() => setLoading(false))
+    if (selected === null && entries?.length) open(entries[0].id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [entries, selected])
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!form.title.trim() || !form.content.trim()) {
-      setError("Title and content are required.")
+  function open(id: string) {
+    if (dirty && !window.confirm("Discard unsaved changes to this article?")) return
+    const e = entries?.find((x) => x.id === id)
+    setSelected(id)
+    setDraft(e ? { title: e.title, content: e.content } : { title: "", content: "" })
+    setFormError("")
+    setConfirmDelete(false)
+  }
+
+  const handleSave = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    const title = draft.title.trim()
+    const content = draft.content.trim()
+    if (!title || !content) {
+      setFormError("Add a title and the article text.")
       return
     }
     setSaving(true)
-    setError("")
+    setFormError("")
     try {
-      const res = await axios.post(`${API}/api/tenant-admin/kb`, form, { headers })
-      setEntries(prev => [res.data, ...prev])
-      setForm({ title: "", content: "" })
-      setShowForm(false)
-    } catch {
-      setError("Failed to save entry.")
+      if (selected === NEW) {
+        const res = await api.post<KBEntry>("/api/tenant-admin/kb", { title, content })
+        await mutate((prev) => [res.data, ...(prev ?? [])], { revalidate: false })
+        setSelected(res.data.id)
+        setDraft({ title: res.data.title, content: res.data.content })
+      } else if (current) {
+        const res = await api.put<KBEntry>(`/api/tenant-admin/kb/${current.id}`, { title, content })
+        await mutate((prev) => (prev ?? []).map((e) => (e.id === res.data.id ? res.data : e)), { revalidate: false })
+        setDraft({ title: res.data.title, content: res.data.content })
+      }
+      toast({ title: "Article saved", description: "Re-indexed. Clario uses it for new drafts." })
+    } catch (err) {
+      setFormError(errorMessage(err, "Couldn't save this article."))
     } finally {
       setSaving(false)
     }
   }
 
-  const handleDelete = async (id: string) => {
-    setDeletingId(id)
+  const handleDelete = async () => {
+    if (!current) return
+    setDeleting(true)
     try {
-      await axios.delete(`${API}/api/tenant-admin/kb/${id}`, { headers })
-      setEntries(prev => prev.filter(e => e.id !== id))
+      await api.delete(`/api/tenant-admin/kb/${current.id}`)
+      const rest = (entries ?? []).filter((e) => e.id !== current.id)
+      await mutate(rest, { revalidate: false })
+      toast({ title: "Article deleted", description: current.title })
+      setSelected(rest[0]?.id ?? null)
+      setDraft(rest[0] ? { title: rest[0].title, content: rest[0].content } : { title: "", content: "" })
+    } catch (err) {
+      toast({ title: "Couldn't delete article", description: errorMessage(err), variant: "destructive" })
     } finally {
-      setDeletingId(null)
+      setDeleting(false)
+      setConfirmDelete(false)
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.12em] text-[#9E9890] mb-1">Owner + Manager · RAG brain</p>
-          <h1 className="font-display text-4xl text-[#1C1815] flex items-center gap-2">
-            <BookOpen className="h-6 w-6 text-[#5A876C]" /> Knowledge Base
-          </h1>
-          <p className="text-sm text-[#5A554F] mt-1">Articles your AI uses to answer customer queries</p>
-        </div>
-        <button
-          onClick={() => setShowForm(v => !v)}
-          className="flex items-center gap-2 px-4 py-2 bg-[#C8412D] text-[#F4F0E8] rounded-xl text-sm font-medium hover:bg-[#B43A28] transition-colors"
-        >
-          <Plus className="h-4 w-4" />
-          Add Article
-        </button>
-      </div>
+  const startNew = () => {
+    if (dirty && !window.confirm("Discard unsaved changes to this article?")) return
+    setSelected(NEW)
+    setDraft({ title: "", content: "" })
+    setFormError("")
+    setConfirmDelete(false)
+  }
 
-      {/* Add form */}
-      {showForm && (
-        <motion.form
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          onSubmit={handleCreate}
-          className="meridian-card p-6 space-y-4"
-        >
-          <h2 className="font-semibold text-[#1C1815]">New Knowledge Base Article</h2>
-          {error && <p className="text-red-500 text-sm">{error}</p>}
-          <input
-            value={form.title}
-            onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-            placeholder="Article title…"
-            className="w-full px-4 py-2.5 rounded-xl border border-[#E3DDD4] text-sm focus:ring-2 focus:ring-[#C8412D33] focus:border-[#C8412D] outline-none"
-          />
-          <textarea
-            value={form.content}
-            onChange={e => setForm(f => ({ ...f, content: e.target.value }))}
-            placeholder="Article content…"
-            rows={5}
-            className="w-full px-4 py-2.5 rounded-xl border border-[#E3DDD4] text-sm focus:ring-2 focus:ring-[#C8412D33] focus:border-[#C8412D] outline-none resize-none"
-          />
-          <div className="flex gap-3 justify-end">
-            <button
-              type="button"
-              onClick={() => { setShowForm(false); setError("") }}
-              className="px-4 py-2 text-sm text-[#5A554F] hover:text-[#1C1815] border border-[#E3DDD4] rounded-xl"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex items-center gap-2 px-4 py-2 bg-[#C8412D] text-[#F4F0E8] rounded-xl text-sm font-medium hover:bg-[#B43A28] disabled:opacity-50"
-            >
-              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Save Article
-            </button>
-          </div>
-        </motion.form>
+  const needle = filter.trim().toLowerCase()
+  const visible = (entries ?? []).filter((e) => !needle || `${e.title} ${e.content}`.toLowerCase().includes(needle))
+  const editing = selected === NEW || !!current
+
+  return (
+    <div>
+      <PageHeader
+        title="Knowledge Base"
+        description="Clario only drafts answers it can ground in these articles. Write them the way you'd brief a new teammate: policies, timelines, exceptions."
+        actions={
+          <Button variant="primary" onClick={startNew}>
+            <Plus className="h-3.5 w-3.5" /> New article
+          </Button>
+        }
+      />
+
+      {error && (
+        <div className="mb-4">
+          <ErrorBanner onRetry={() => mutate()}>{errorMessage(error, "Couldn't load the knowledge base.")}</ErrorBanner>
+        </div>
       )}
 
-      {/* List */}
-      {loading ? (
-        <div className="flex items-center justify-center h-40">
-          <Loader2 className="h-7 w-7 animate-spin text-[#C8412D]" />
-        </div>
-      ) : entries.length === 0 ? (
-        <div className="meridian-card p-12 text-center">
-          <BookOpen className="h-10 w-10 text-[#D1D5DB] mx-auto mb-3" />
-          <p className="text-[#6B7280] text-sm">No articles yet. Add your first one above.</p>
-        </div>
+      {entries?.length === 0 && selected !== NEW ? (
+        <Card>
+          <EmptyState
+            title="No articles yet"
+            action={
+              <Button onClick={startNew}>
+                <Plus className="h-3.5 w-3.5" /> Add your first article
+              </Button>
+            }
+          >
+            Without articles, Clario only drafts from the conversation itself.
+          </EmptyState>
+        </Card>
       ) : (
-        <div className="space-y-3">
-          {entries.map(entry => (
-            <motion.div
-              key={entry.id}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="meridian-card p-5 flex gap-4"
-            >
-              <div className="flex-1 min-w-0">
-                <h3 className="font-semibold text-[#1C1815] truncate">{entry.title}</h3>
-                <p className="text-sm text-[#5A554F] mt-1 line-clamp-2">{entry.content}</p>
-                <p className="text-xs text-[#9CA3AF] mt-2">
-                  {entry.source_type} · {new Date(entry.created_at).toLocaleDateString()}
+        <Card className="grid min-h-[520px] grid-cols-[300px_minmax(0,1fr)] overflow-hidden max-md:grid-cols-1">
+          <div className="flex min-w-0 flex-col border-r border-line max-md:max-h-[260px] max-md:border-b max-md:border-r-0">
+            <label className="m-2.5 flex h-[30px] items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-ink-3 focus-within:border-ink-3">
+              <Search className="h-3.5 w-3.5 flex-none" />
+              <span className="sr-only">Filter articles</span>
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter"
+                className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              />
+            </label>
+            <ul className="flex-1 overflow-y-auto px-1.5 pb-2">
+              {selected === NEW && (
+                <li>
+                  <span className="block rounded-lg border border-line bg-canvas px-2.5 py-2">
+                    <span className="block truncate font-medium">{draft.title.trim() || "Untitled article"}</span>
+                    <span className="text-xs text-ink-3">Not saved yet</span>
+                  </span>
+                </li>
+              )}
+              {isLoading &&
+                Array.from({ length: 4 }).map((_, i) => (
+                  <li key={i} className="space-y-1.5 px-2.5 py-2.5">
+                    <div className="skeleton h-3 w-2/3" />
+                    <div className="skeleton h-2.5 w-1/3" />
+                  </li>
+                ))}
+              {entries && entries.length > 0 && visible.length === 0 && <li className="px-3 py-8 text-center text-ink-3">No matches. Try another word.</li>}
+              {visible.map((e) => (
+                <li key={e.id}>
+                  <button
+                    onClick={() => open(e.id)}
+                    aria-current={selected === e.id}
+                    className={cn(
+                      "block w-full rounded-lg border border-transparent px-2.5 py-2 text-left hover:bg-hover",
+                      selected === e.id && "border-line bg-canvas hover:bg-canvas"
+                    )}
+                  >
+                    <span className="block truncate font-medium">{e.title}</span>
+                    <span className="text-xs text-ink-3">Updated {formatDate(e.updated_at || e.created_at)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {editing ? (
+            <form onSubmit={handleSave} className="flex min-w-0 flex-col gap-3.5 px-5 py-4">
+              <label className="sr-only" htmlFor="kb-title">
+                Title
+              </label>
+              <Input
+                id="kb-title"
+                value={draft.title}
+                onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                placeholder="A question customers ask, or the policy name"
+                className="h-[38px] text-[17px] font-semibold"
+                autoFocus={selected === NEW}
+              />
+              <label className="sr-only" htmlFor="kb-body">
+                Article
+              </label>
+              <Textarea
+                id="kb-body"
+                value={draft.content}
+                onChange={(e) => setDraft((d) => ({ ...d, content: e.target.value }))}
+                placeholder="Write the answer the way you'd explain it to a new agent…"
+                className="min-h-[300px] flex-1 resize-y"
+              />
+              {formError && (
+                <p className="rounded-lg bg-crit-soft px-3 py-2 text-[13px] text-crit" role="alert">
+                  {formError}
                 </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" variant="primary" disabled={saving || !dirty}>
+                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                  Save article
+                </Button>
+                <span className="text-xs text-ink-3">{dirty ? "Unsaved changes" : "Re-indexed for AI search on save"}</span>
+                <span className="flex-1" />
+                {current &&
+                  (confirmDelete ? (
+                    <span className="flex items-center gap-1">
+                      <Button type="button" size="sm" variant="danger" onClick={handleDelete} disabled={deleting}>
+                        {deleting && <Loader2 className="h-3 w-3 animate-spin" />}
+                        Delete article
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
+                        Keep
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button type="button" variant="ghost" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </Button>
+                  ))}
               </div>
-              <button
-                onClick={() => handleDelete(entry.id)}
-                disabled={deletingId === entry.id}
-                className="text-[#D1D5DB] hover:text-[#DC2626] transition-colors disabled:opacity-40 flex-shrink-0"
-              >
-                {deletingId === entry.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              </button>
-            </motion.div>
-          ))}
-        </div>
+            </form>
+          ) : (
+            <EmptyState title="Select an article">Or create a new one.</EmptyState>
+          )}
+        </Card>
       )}
     </div>
   )

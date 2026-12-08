@@ -53,6 +53,61 @@
     --dur-slow: 500ms;
     --stagger-step: 60ms;
   }
+
+  /* ─────────────────────────────────────────────────────────────
+     Workspace tokens (plan/sampleUI.html)
+     Stored as RGB channels so Tailwind opacity modifiers work.
+     One accent (iris, `ai`) means "AI is waiting on a human".
+     Red (`crit`) only ever means "a customer is upset / escalated".
+     ───────────────────────────────────────────────────────────── */
+  :root {
+    --c-canvas: 245 246 248;
+    --c-panel: 255 255 255;
+    --c-sunken: 236 238 242;
+    --c-hover: 240 242 245;
+    --c-line: 226 229 234;
+    --c-line-strong: 205 210 218;
+    --c-ink: 20 23 28;
+    --c-ink-2: 79 86 99;
+    --c-ink-3: 122 129 144;
+    --c-ai: 91 71 214;
+    --c-ai-ink: 68 51 176;
+    --c-ai-soft: 239 237 253;
+    --c-crit: 192 38 45;
+    --c-crit-soft: 253 236 236;
+    --c-warn: 153 84 0;
+    --c-warn-soft: 252 242 226;
+    --c-ok: 31 115 80;
+    --c-ok-soft: 229 243 236;
+    --c-note: 251 247 230;
+    --c-note-line: 232 220 168;
+    --shadow-pop: 0 1px 2px rgba(20, 23, 28, .06), 0 12px 32px -8px rgba(20, 23, 28, .18);
+  }
+
+  .app-ui[data-theme="dark"] {
+    --c-canvas: 15 17 21;
+    --c-panel: 22 25 30;
+    --c-sunken: 11 13 16;
+    --c-hover: 29 33 39;
+    --c-line: 39 43 51;
+    --c-line-strong: 54 59 69;
+    --c-ink: 232 234 238;
+    --c-ink-2: 163 169 180;
+    --c-ink-3: 125 132 145;
+    --c-ai: 154 140 255;
+    --c-ai-ink: 182 171 255;
+    --c-ai-soft: 31 27 61;
+    --c-crit: 242 112 106;
+    --c-crit-soft: 46 21 23;
+    --c-warn: 227 165 77;
+    --c-warn-soft: 43 33 18;
+    --c-ok: 95 196 149;
+    --c-ok-soft: 18 38 28;
+    --c-note: 36 33 15;
+    --c-note-line: 74 67 32;
+    --shadow-pop: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px -8px rgba(0, 0, 0, .6);
+    color-scheme: dark;
+  }
 }
 
 @layer base {
@@ -60,7 +115,7 @@
   html { @apply scroll-smooth; }
   body {
     @apply bg-background text-foreground;
-    font-family: var(--font-ui), sans-serif;
+    font-family: var(--font-marketing), sans-serif;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 }
@@ -215,3 +270,55 @@
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: #f4f0e8; }
 ::-webkit-scrollbar-thumb { background: #c8412d; border-radius: 9999px; opacity: .4; }
+
+/* ───────────── Workspace base (scoped to app routes) ───────────── */
+.app-ui {
+  --radius: 0.5rem; /* rounded-lg = 8px, md = 6px, sm = 4px inside the app */
+  background: rgb(var(--c-canvas));
+  color: rgb(var(--c-ink));
+  font-family: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.app-ui :focus-visible {
+  outline: 2px solid rgb(var(--c-ai));
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.app-ui ::-webkit-scrollbar { width: 8px; height: 8px; }
+.app-ui ::-webkit-scrollbar-track { background: transparent; }
+.app-ui ::-webkit-scrollbar-thumb { background: rgb(var(--c-line-strong)); border-radius: 9999px; border: 2px solid rgb(var(--c-canvas)); }
+.app-ui .skeleton {
+  background: linear-gradient(90deg, rgb(var(--c-sunken)) 0%, rgb(var(--c-hover)) 40%, rgb(var(--c-sunken)) 80%);
+  background-size: 200% 100%;
+  animation: shimmer 1.1s linear infinite;
+  border-radius: 5px;
+}
+.app-ui .tnum { font-variant-numeric: tabular-nums; }
+.app-ui kbd {
+  font: 500 11px/1 var(--font-mono), ui-monospace, monospace;
+  padding: 3px 5px;
+  border-radius: 4px;
+  border: 1px solid rgb(var(--c-line-strong));
+  border-bottom-width: 2px;
+  color: rgb(var(--c-ink-2));
+  background: rgb(var(--c-panel));
+}
+/* Legacy Meridian card, remapped onto workspace tokens for pages not yet rebuilt */
+.app-ui .meridian-card {
+  background: rgb(var(--c-panel));
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  transition: border-color .15s;
+}
+.app-ui .meridian-card:hover { border-color: rgb(var(--c-line-strong)); transform: none; }
+.app-ui .meridian-badge-red { color: rgb(var(--c-crit)); background: rgb(var(--c-crit-soft)); border-color: transparent; }
+.app-ui .meridian-badge-green { color: rgb(var(--c-ok)); background: rgb(var(--c-ok-soft)); border-color: transparent; }
+.app-ui .glass, .app-ui .glass-hover {
+  background: rgb(var(--c-panel));
+  border: 1px solid rgb(var(--c-line));
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ui *, .app-ui *::before, .app-ui *::after { animation: none !important; transition: none !important; }
+}
