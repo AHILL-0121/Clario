@@ -1,64 +1,99 @@
 "use client"
 import { useEffect } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import Sidebar from "@/components/layout/Sidebar"
+import useSWR, { mutate } from "swr"
+import AppShell from "@/components/app/AppShell"
+import RealtimeProvider from "@/components/app/RealtimeProvider"
 import { useAuthStore } from "@/lib/store"
 import { useWebSocket } from "@/hooks/useWebSocket"
 import { toast } from "@/hooks/useToast"
+import { analyticsApi } from "@/lib/api"
+import { canAccess, navFor } from "@/lib/roles"
+
+function Pulse() {
+  const router = useRouter()
+  const { data } = useSWR("dashboard", () => analyticsApi.dashboard().then((r) => r.data), { refreshInterval: 30_000 })
+
+  const status = useWebSocket((event) => {
+    if (event.event.startsWith("ticket.")) mutate("dashboard")
+    if (event.event === "ticket.escalated") {
+      const id = String(event.data.ticket_id ?? "")
+      toast({
+        title: "Ticket escalated",
+        description: "A customer crossed the frustration threshold.",
+        variant: "destructive",
+        action: id ? { label: "Open", onClick: () => router.push(`/dashboard/tickets/${id}`) } : undefined,
+      })
+    }
+    if (event.event === "ticket.sla_breached") {
+      const id = String(event.data.ticket_id ?? "")
+      const hours = event.data.max_response_time_hours
+      toast({
+        title: "Response time missed",
+        description: `A ticket has waited longer than ${hours ?? "the"}${hours ? "h" : ""} target without a reply.`,
+        action: id ? { label: "Open", onClick: () => router.push(`/dashboard/tickets/${id}`) } : undefined,
+      })
+    }
+    if (event.event === "ticket.created") toast({ title: "New ticket", description: "A new support conversation just started." })
+  })
+
+  return (
+    <>
+      {data && (
+        <>
+          <span>
+            Open<b className="ml-1 font-mono text-[12.5px] font-medium text-ink tnum">{data.open_tickets}</b>
+          </span>
+          <span>
+            Escalated
+            <b className={`ml-1 font-mono text-[12.5px] font-medium tnum ${data.escalated_tickets ? "text-crit" : "text-ink"}`}>
+              {data.escalated_tickets}
+            </b>
+          </span>
+        </>
+      )}
+      <span className="inline-flex items-center gap-1.5" title={`Realtime: ${status}`}>
+        <i
+          className={`h-1.5 w-1.5 rounded-full ${
+            status === "live" ? "bg-ok shadow-[0_0_0_3px_rgb(var(--c-ok-soft))]" : status === "connecting" ? "bg-warn" : "bg-ink-3"
+          }`}
+        />
+        {status === "live" ? "Live" : status === "connecting" ? "Connecting" : "Offline"}
+      </span>
+    </>
+  )
+}
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { token, hasHydrated } = useAuthStore()
+  const { token, user, hasHydrated } = useAuthStore()
   const router = useRouter()
   const pathname = usePathname()
+  const role = user?.role
+  const allowed = canAccess(role, pathname)
+  const nav = navFor(role)
 
-  const pageLabel = (() => {
-    if (pathname === "/dashboard") return "Main Dashboard"
-    if (pathname.includes("/tickets")) return "Tickets"
-    if (pathname.includes("/customers")) return "Customers"
-    if (pathname.includes("/analytics")) return "Analytics"
-    if (pathname.includes("/team")) return "Team"
-    if (pathname.includes("/kb")) return "Knowledge Base"
-    if (pathname.includes("/policies")) return "Policies"
-    if (pathname.includes("/settings")) return "Settings"
-    if (pathname.includes("/ai")) return "AI Chat"
-    return "Dashboard"
-  })()
+  const { data: summary } = useSWR(token ? "dashboard" : null, () => analyticsApi.dashboard().then((r) => r.data))
 
   useEffect(() => {
     if (!hasHydrated) return
     if (!token) router.replace("/login")
-  }, [token, hasHydrated, router])
+    else if (role === "admin") router.replace("/admin")
+    else if (!allowed) router.replace("/dashboard")
+  }, [token, role, allowed, hasHydrated, router])
 
-  // Global WebSocket listener
-  useWebSocket((event) => {
-    if (event.event === "ticket.escalated") {
-      toast({ title: "⚠️ Ticket Escalated", description: `Ticket #${String(event.data.ticket_id).slice(0, 8)} needs attention`, variant: "destructive" })
-    }
-    if (event.event === "ticket.created") {
-      toast({ title: "New Ticket", description: "A new support ticket has been created" })
-    }
-  })
-
-  if (!hasHydrated) return null
-  if (!token) return null
+  if (!hasHydrated || !token || role === "admin" || !allowed) return null
 
   return (
-    <div className="flex h-screen overflow-hidden meridian-surface">
-      <Sidebar />
-      <main className="flex-1 min-w-0 h-screen overflow-y-auto">
-        <header className="sticky top-0 z-40 border-b border-[#E3DDD4] bg-[#FDFCF9F0] backdrop-blur-md h-14 px-8 flex items-center justify-between">
-          <div className="text-xs text-[#9E9890]">
-            Clario / <span className="text-[#1C1815] font-medium">{pageLabel}</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="meridian-badge meridian-badge-red">Meridian Theme</span>
-            <span className="meridian-badge meridian-badge-green">Light · v1.0</span>
-          </div>
-        </header>
-        <div className="px-10 py-9 page-reveal">
-          <div className="max-w-[1160px] mx-auto">{children}</div>
-        </div>
-      </main>
-    </div>
+    <RealtimeProvider>
+      <AppShell
+        nav={nav}
+        section="Workspace"
+        pulse={<Pulse />}
+        badgeHref={summary?.escalated_tickets ? "/dashboard/tickets" : undefined}
+        fullBleed={pathname.startsWith("/dashboard/tickets")}
+      >
+        {children}
+      </AppShell>
+    </RealtimeProvider>
   )
 }

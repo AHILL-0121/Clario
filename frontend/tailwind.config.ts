@@ -46,6 +46,42 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Workspace tokens (see globals.css). Semantic: `ai` = AI awaiting a human,
+        // `crit` = upset customer / escalation. Everything else is ink on neutrals.
+        canvas: "rgb(var(--c-canvas) / <alpha-value>)",
+        panel: "rgb(var(--c-panel) / <alpha-value>)",
+        sunken: "rgb(var(--c-sunken) / <alpha-value>)",
+        hover: "rgb(var(--c-hover) / <alpha-value>)",
+        line: {
+          DEFAULT: "rgb(var(--c-line) / <alpha-value>)",
+          strong: "rgb(var(--c-line-strong) / <alpha-value>)",
+        },
+        ink: {
+          DEFAULT: "rgb(var(--c-ink) / <alpha-value>)",
+          2: "rgb(var(--c-ink-2) / <alpha-value>)",
+          3: "rgb(var(--c-ink-3) / <alpha-value>)",
+        },
+        ai: {
+          DEFAULT: "rgb(var(--c-ai) / <alpha-value>)",
+          ink: "rgb(var(--c-ai-ink) / <alpha-value>)",
+          soft: "rgb(var(--c-ai-soft) / <alpha-value>)",
+        },
+        crit: {
+          DEFAULT: "rgb(var(--c-crit) / <alpha-value>)",
+          soft: "rgb(var(--c-crit-soft) / <alpha-value>)",
+        },
+        warn: {
+          DEFAULT: "rgb(var(--c-warn) / <alpha-value>)",
+          soft: "rgb(var(--c-warn-soft) / <alpha-value>)",
+        },
+        ok: {
+          DEFAULT: "rgb(var(--c-ok) / <alpha-value>)",
+          soft: "rgb(var(--c-ok-soft) / <alpha-value>)",
+        },
+        note: {
+          DEFAULT: "rgb(var(--c-note) / <alpha-value>)",
+          line: "rgb(var(--c-note-line) / <alpha-value>)",
+        },
         // Clario Meridian Design System Palette
         meridian: {
           signal: "var(--signal)",           // #C8412D - Primary action, alerts
@@ -88,6 +124,10 @@ const config: Config = {
         shimmer: "shimmer 1.5s infinite linear",
       },
       backdropBlur: { xs: "2px" },
+      boxShadow: { pop: "var(--shadow-pop)" },
+      fontFamily: {
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
+      },
     },
   },
   plugins: [require("tailwindcss-animate")],

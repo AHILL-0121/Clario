@@ -1,90 +1,58 @@
-const FEATURES = [
+import { BarChart3, Gauge, Link2, ShieldCheck } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { DraftPreview, EscalationPreview, QueuePreview } from "./ProductPreview"
+
+const SHOWCASE = [
   {
-    icon: "🤖",
-    color: "#C8412D",
-    bg: "#FEF0EE",
-    title: "AI Ticket Auto-Response",
-    description:
-      "LLaMA 3.1-powered AI reads, understands, and drafts accurate responses in seconds — reducing agent workload by up to 70%.",
+    eyebrow: "The queue",
+    title: "Sorted by who needs a person",
+    body: "Escalated conversations sit at the top, most frustrated first. Below them are drafts waiting for review, then new tickets. Every row shows the customer's latest frustration score, so you can see a conversation going wrong before it's escalated.",
+    visual: <QueuePreview className="rounded-xl border border-line bg-canvas" />,
   },
   {
-    icon: "📊",
-    color: "#1E6E4E",
-    bg: "#E8F5EF",
-    title: "Business Intelligence",
-    description:
-      "Weekly AI-generated BI summaries surface trends, bottlenecks, and revenue insights — no data analyst required.",
+    eyebrow: "AI drafts",
+    title: "A suggested reply, never a surprise",
+    body: "When a customer writes in, Clario looks up the matching articles in your knowledge base and drafts a reply. An agent sends it, edits it or throws it away. Drafts are marked as unsent until someone acts on them.",
+    visual: <DraftPreview />,
   },
   {
-    icon: "🔥",
-    color: "#C8412D",
-    bg: "#FEF0EE",
-    title: "Frustration Detection",
-    description:
-      "Real-time sentiment scoring flags high-risk tickets before they become churn. Automatic escalation keeps VIPs happy.",
+    eyebrow: "Escalation",
+    title: "Handed over before they give up",
+    body: "Each customer message gets a frustration score from 0 to 1. When a conversation crosses your threshold, the ticket moves to Escalated and your team gets a live alert. The customer is told a person is taking over: in the chat if they're still there, or by email with a link if not.",
+    visual: <EscalationPreview className="rounded-xl border border-line bg-panel p-4" />,
   },
-  {
-    icon: "🔗",
-    color: "#1E6E4E",
-    bg: "#E8F5EF",
-    title: "CRM Integrations",
-    description:
-      "Sync customers from Zoho, HubSpot, and Shopify via secure webhooks. One source of truth, always up to date.",
-  },
-  {
-    icon: "🎙️",
-    color: "#5A876C",
-    bg: "#ECF2EE",
-    title: "Voice & Image Support",
-    description:
-      "Customers can attach audio messages or images. Whisper AI transcribes speech; OCR extracts text from photos automatically.",
-  },
-  {
-    icon: "🏢",
-    color: "#1C1815",
-    bg: "#F4F0E8",
-    title: "Multi-Tenant Architecture",
-    description:
-      "Full tenant isolation — each business has its own data, RAG knowledge base, and custom escalation thresholds.",
-  },
+]
+
+const EXTRAS = [
+  { icon: Gauge, title: "Your rules", body: "Set the frustration threshold, turn drafting or auto-escalation off, and pick a response-time target. Overdue tickets are flagged." },
+  { icon: BarChart3, title: "Weekly report", body: "Tickets, resolutions, escalations and automation rate per week, with a short written summary of what changed." },
+  { icon: ShieldCheck, title: "Roles", body: "Owners, admins, managers and agents each see and do only what their role allows." },
+  { icon: Link2, title: "Share links", body: "Send a customer a private link to follow their ticket and reply without signing in." },
 ]
 
 export default function Features() {
   return (
-    <section id="features" className="py-24 bg-[#FDFCF9] px-6 reveal" data-stagger="1">
-      <div className="max-w-7xl mx-auto">
-        {/* Section header */}
-        <div className="text-center max-w-2xl mx-auto mb-16">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FEF0EE] border border-[#C8412D30] text-[#C8412D] text-sm font-medium mb-4">
-            Everything you need
-          </div>
-          <h2 className="font-display text-4xl md:text-5xl font-normal text-[#1C1815] mb-4">
-            Built for growing businesses
-          </h2>
-          <p className="text-lg text-[#5A554F]">
-            Every feature is designed to reduce friction, increase customer satisfaction, and help your
-            team do more with less.
-          </p>
+    <section id="product" className="scroll-mt-16 border-t border-line">
+      <div className="mx-auto max-w-[1120px] px-6 py-20 max-sm:px-4 max-sm:py-14">
+        <div className="space-y-20 max-sm:space-y-14">
+          {SHOWCASE.map((s, i) => (
+            <div key={s.title} className="grid items-center gap-12 md:grid-cols-2 max-md:gap-6">
+              <div className={cn(i % 2 === 1 && "md:order-2")}>
+                <p className="text-[12.5px] font-medium text-ink-3">{s.eyebrow}</p>
+                <h2 className="mt-1.5 text-[26px] font-semibold leading-tight tracking-[-0.025em]">{s.title}</h2>
+                <p className="mt-3 max-w-[52ch] leading-relaxed text-ink-2">{s.body}</p>
+              </div>
+              <div className="min-w-0">{s.visual}</div>
+            </div>
+          ))}
         </div>
 
-        {/* Feature grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {FEATURES.map((f) => (
-            <div
-              key={f.title}
-              className="relative bg-white rounded-2xl p-6 border border-[#E3DDD4] card-shadow hover:card-shadow-hover hover:-translate-y-0.5 transition-all duration-200 group overflow-hidden"
-            >
-              <span className="absolute left-0 top-0 bottom-0 w-0 group-hover:w-1 bg-[#C8412D] transition-all duration-200" />
-              <div
-                className="w-12 h-12 rounded-xl flex items-center justify-center text-2xl mb-5"
-                style={{ background: f.bg }}
-              >
-                {f.icon}
-              </div>
-              <h3 className="text-lg font-medium text-[#1C1815] mb-2 group-hover:text-[#C8412D] transition-colors">
-                {f.title}
-              </h3>
-              <p className="text-[#5A554F] text-sm leading-relaxed">{f.description}</p>
+        <div className="mt-24 grid grid-cols-4 gap-px overflow-hidden rounded-xl border border-line bg-line max-lg:grid-cols-2 max-sm:mt-16 max-sm:grid-cols-1">
+          {EXTRAS.map(({ icon: Icon, title, body }) => (
+            <div key={title} className="bg-panel p-5">
+              <Icon className="h-4 w-4 text-ink-2" strokeWidth={1.7} />
+              <h3 className="mt-3 font-semibold">{title}</h3>
+              <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{body}</p>
             </div>
           ))}
         </div>

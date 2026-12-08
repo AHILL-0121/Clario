@@ -1,6 +1,8 @@
 import axios from "axios"
 
-const BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+// Empty = same origin: nginx (Docker) or the Next rewrite (dev) forwards /api to the backend.
+// Set NEXT_PUBLIC_API_URL only when the API lives on another public origin.
+const BASE = process.env.NEXT_PUBLIC_API_URL || ""
 
 export const api = axios.create({ baseURL: BASE })
 
@@ -28,6 +30,27 @@ api.interceptors.request.use((config) => {
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
+
+// Expired or revoked session: clear auth and send the user to login once (checklist F-01).
+let redirectingToLogin = false
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const status = error?.response?.status
+    const isLoginCall = String(error?.config?.url ?? "").includes("/api/auth/login")
+    if (status === 401 && !isLoginCall && typeof window !== "undefined" && !redirectingToLogin) {
+      redirectingToLogin = true
+      localStorage.removeItem("access_token")
+      localStorage.removeItem("auth-storage")
+      window.location.assign("/login?expired=1")
+    }
+    return Promise.reject(error)
+  }
+)
+
+/** Unauthenticated client for customer-facing pages (share links, public rooms). */
+export const publicApi = axios.create({ baseURL: BASE })
+export const API_BASE = BASE
 
 // Types
 export interface Ticket {
@@ -83,7 +106,7 @@ export const authApi = {
 
 // Tickets
 export const ticketsApi = {
-  list: (params?: { status?: string; skip?: number; limit?: number }) =>
+  list: (params?: { status?: string; skip?: number; limit?: number; q?: string; customer_id?: string }) =>
     api.get<Ticket[]>("/api/tickets/", { params }),
   get: (id: string) => api.get<Ticket>(`/api/tickets/${id}`),
   create: (data: object) => api.post<Ticket>("/api/tickets/", data),

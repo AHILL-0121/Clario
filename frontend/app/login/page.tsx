@@ -1,186 +1,164 @@
 "use client"
-import { useState } from "react"
-import { useRouter } from "next/navigation"
-import { motion } from "framer-motion"
-import { Loader2, BotMessageSquare } from "lucide-react"
+import { Suspense, useState } from "react"
+import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
+import { ArrowLeft, Loader2, Send } from "lucide-react"
 import { authApi } from "@/lib/api"
 import { useAuthStore } from "@/lib/store"
+import { useTheme } from "@/lib/theme"
+import { errorMessage } from "@/hooks/useToast"
+import { cn } from "@/lib/utils"
+import { Button, Field, Input, Mark } from "@/components/app/ui"
 
-export default function LoginPage() {
+/** Honest product preview: what an agent actually does in Clario — review an AI draft. */
+function DraftPreview() {
+  return (
+    <div className="w-full max-w-[400px] rounded-xl border border-dashed border-line-strong bg-panel text-[13px] shadow-pop">
+      <div className="flex items-center gap-2.5 border-b border-dashed border-line px-3.5 py-2.5">
+        <span className="rounded bg-ai-soft px-1.5 py-0.5 font-mono text-[10.5px] tracking-[0.06em] text-ai-ink">DRAFT</span>
+        <span className="font-semibold">Suggested reply</span>
+        <span className="ml-auto text-xs text-ink-3">not sent</span>
+      </div>
+      <p className="px-3.5 py-3 text-ink-2">
+        Hi Arjun, your order reached the Nagpur hub at 6:40 this morning, so tracking is just behind. It&apos;s out for delivery tomorrow between 11 am
+        and 5 pm.
+      </p>
+      <div className="flex items-center gap-1.5 border-t border-dashed border-line px-3.5 py-2.5">
+        <span className="inline-flex h-[26px] items-center gap-1.5 rounded-lg bg-ink px-2.5 text-xs font-medium text-canvas">
+          <Send className="h-3 w-3" /> Send reply
+        </span>
+        <span className="inline-flex h-[26px] items-center rounded-lg border border-line px-2.5 text-xs">Edit</span>
+      </div>
+    </div>
+  )
+}
+
+function LoginForm() {
   const router = useRouter()
+  const params = useSearchParams()
   const { setToken, setUser } = useAuthStore()
-  const [isRegister, setIsRegister] = useState(false)
+  const [isRegister, setIsRegister] = useState(params.get("mode") === "register")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
-  const [form, setForm] = useState({
-    email: "",
-    password: "",
-    full_name: "",
-    tenant_name: "",
-  })
+  const [form, setForm] = useState({ email: "", password: "", full_name: "", tenant_name: "" })
+  const expired = params.get("expired") === "1"
+
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError("")
     try {
-      const res = isRegister
-        ? await authApi.register(form)
-        : await authApi.login(form.email, form.password)
-
-      const token = res.data.access_token
-      setToken(token)
-
+      const res = isRegister ? await authApi.register(form) : await authApi.login(form.email, form.password)
+      setToken(res.data.access_token)
       const meRes = await authApi.me()
       setUser(meRes.data)
-      const role: string = meRes.data.role
-      if (role === "admin") {
-        router.push("/admin")
-      } else {
-        router.push("/dashboard")
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Something went wrong"
-      setError((err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? msg)
+      router.push(meRes.data.role === "admin" ? "/admin" : "/dashboard")
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status
+      setError(status === 401 ? "That email and password don't match." : errorMessage(err))
     } finally {
       setLoading(false)
     }
   }
 
-  const INPUT_CLASS =
-    "w-full px-4 py-3 rounded-lg border border-[#E3DDD4] bg-[#FDFCF9] text-[#1C1815] text-sm placeholder-[#9E9890] outline-none focus:ring-2 focus:ring-[#C8412D33] focus:border-[#C8412D] transition-all"
-
   return (
-    <div className="min-h-screen grid lg:grid-cols-[40%_60%] bg-[#FDFCF9]">
-      <motion.div
-        initial={{ opacity: 0, x: -32 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.6 }}
-        className="hidden lg:flex meridian-sidebar px-12 py-10 flex-col justify-between"
-      >
-        <div>
-          <a href="/" className="inline-flex items-center gap-2 text-[#F4F0E8] hover:text-white transition-colors">
-            ← Back to home
-          </a>
-          <div className="mt-10 font-display text-5xl text-[#F4F0E8] leading-tight">Clario</div>
-          <p className="mt-3 text-sm text-[#9E9890] max-w-xs">Intelligent support, at human scale.</p>
-        </div>
+    <div className="w-full max-w-[360px]">
+      <div className="mb-8 flex items-center gap-2.5">
+        <Mark className="h-6 w-6" />
+        <span className="text-[17px] font-semibold tracking-[-0.01em]">Clario</span>
+      </div>
 
-        <div className="relative h-[240px] rounded-2xl border border-white/10 bg-[#1f1b18] overflow-hidden">
-          <div className="absolute inset-0 opacity-30" style={{ background: "radial-gradient(circle at 50% 55%, #F4F0E8 0%, transparent 60%)" }} />
-          <div className="absolute inset-6 rounded-full border border-white/15 animate-[spin_30s_linear_infinite]" />
-          <div className="absolute inset-12 rounded-full border border-white/10 animate-[spin_24s_linear_infinite_reverse]" />
-          <div className="absolute inset-20 rounded-full border border-white/10 animate-[spin_18s_linear_infinite]" />
-        </div>
+      <h1 className="text-[22px] font-semibold tracking-[-0.02em]">{isRegister ? "Create your workspace" : "Sign in"}</h1>
+      <p className="mb-6 mt-1 text-ink-3">
+        {isRegister ? "One workspace per company. You'll be the owner." : "Welcome back. Your queue is waiting."}
+      </p>
 
-        <blockquote className="text-[#D4CFC8] text-lg leading-relaxed font-display italic">
-          “Support feels human again. Our response quality improved in week one.”
-          <footer className="not-italic font-sans text-xs text-[#9E9890] mt-2">— Priya Nair, Operations Lead</footer>
-        </blockquote>
-      </motion.div>
+      {expired && !error && (
+        <p className="mb-4 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn" role="status">
+          Your session expired. Sign in again to pick up where you left off.
+        </p>
+      )}
 
-      <motion.div
-        initial={{ opacity: 0, x: 16 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.5, delay: 0.1 }}
-        className="flex items-center justify-center p-6 md:p-10"
-      >
-        <div className="w-full max-w-md bg-white border border-[#E3DDD4] rounded-2xl p-8 shadow-sm reveal visible">
-          <div className="flex items-center gap-3 mb-8">
-            <div className="w-10 h-10 rounded-lg bg-[#1C1815] flex items-center justify-center">
-              <BotMessageSquare className="h-5 w-5 text-[#F4F0E8]" />
-            </div>
-            <div>
-              <h1 className="font-display text-[28px] leading-none text-[#1C1815]">Clario</h1>
-              <p className="text-xs text-[#9E9890]">Meridian Support Platform</p>
-            </div>
-          </div>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        {isRegister && (
+          <>
+            <Field label="Your name">
+              <Input autoComplete="name" value={form.full_name} onChange={set("full_name")} required />
+            </Field>
+            <Field label="Company">
+              <Input autoComplete="organization" value={form.tenant_name} onChange={set("tenant_name")} required />
+            </Field>
+          </>
+        )}
+        <Field label="Work email">
+          <Input type="email" autoComplete="email" value={form.email} onChange={set("email")} required />
+        </Field>
+        <Field label="Password" hint={isRegister ? "At least 8 characters." : undefined}>
+          <Input
+            type="password"
+            autoComplete={isRegister ? "new-password" : "current-password"}
+            minLength={isRegister ? 8 : undefined}
+            maxLength={72}
+            value={form.password}
+            onChange={set("password")}
+            required
+          />
+        </Field>
 
-          <div className="inline-flex rounded-lg bg-[#F4F0E8] p-1 mb-5">
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegister(false)
-                setError("")
-              }}
-              className={`px-4 py-1.5 text-sm rounded-md transition-colors ${!isRegister ? "bg-[#1C1815] text-[#F4F0E8]" : "text-[#5A554F]"}`}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegister(true)
-                setError("")
-              }}
-              className={`px-4 py-1.5 text-sm rounded-md transition-colors ${isRegister ? "bg-[#1C1815] text-[#F4F0E8]" : "text-[#5A554F]"}`}
-            >
-              Create account
-            </button>
-          </div>
-
-          <h2 className="text-2xl font-medium text-[#1C1815] mb-1">
-            {isRegister ? "Create your account" : "Welcome back"}
-          </h2>
-          <p className="text-sm text-[#5A554F] mb-6">
-            {isRegister ? "Set up your workspace in minutes." : "Sign in to continue to your dashboard."}
+        {error && (
+          <p className="rounded-lg bg-crit-soft px-3 py-2 text-[13px] text-crit" role="alert">
+            {error}
           </p>
+        )}
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {isRegister && (
-              <>
-                <input
-                  className={INPUT_CLASS}
-                  placeholder="Full name"
-                  value={form.full_name}
-                  onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))}
-                  required
-                />
-                <input
-                  className={INPUT_CLASS}
-                  placeholder="Organization name"
-                  value={form.tenant_name}
-                  onChange={(e) => setForm((f) => ({ ...f, tenant_name: e.target.value }))}
-                  required
-                />
-              </>
-            )}
+        <Button type="submit" variant="primary" disabled={loading} className="h-9 w-full text-[13px]">
+          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {isRegister ? "Create workspace" : "Sign in"}
+        </Button>
+      </form>
 
-            <input
-              type="email"
-              className={INPUT_CLASS}
-              placeholder="Email address"
-              value={form.email}
-              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-              required
-            />
-            <input
-              type="password"
-              className={INPUT_CLASS}
-              placeholder="Password"
-              value={form.password}
-              onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-              required
-            />
+      <p className="mt-5 text-center text-[13px] text-ink-3">
+        {isRegister ? "Already have an account?" : "New to Clario?"}{" "}
+        <button
+          type="button"
+          className="font-medium text-ink underline-offset-2 hover:underline"
+          onClick={() => {
+            setIsRegister((r) => !r)
+            setError("")
+          }}
+        >
+          {isRegister ? "Sign in" : "Create a workspace"}
+        </button>
+      </p>
+    </div>
+  )
+}
 
-            {error && (
-              <div className="flex items-center gap-2 text-sm text-[#8B2E1E] bg-[#FEF0EE] border border-[#C8412D30] px-4 py-3 rounded-lg">
-                <span>⚠</span>
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-[#C8412D] hover:bg-[#B43A28] text-[#F4F0E8] font-medium py-3 rounded-lg transition-colors flex items-center justify-center gap-2 btn-glow mt-1"
-            >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isRegister ? "Create account →" : "Sign in →"}
-            </button>
-          </form>
+export default function LoginPage() {
+  const { resolved } = useTheme()
+  return (
+    <div className="app-ui grid min-h-[100dvh] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]" data-theme={resolved}>
+      <div className="flex flex-col px-6 py-6 sm:px-10">
+        <Link href="/" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to site
+        </Link>
+        <div className="flex flex-1 items-center justify-center py-10">
+          <Suspense>
+            <LoginForm />
+          </Suspense>
         </div>
-      </motion.div>
+      </div>
+      <div className={cn("hidden flex-col justify-center gap-8 border-l border-line bg-sunken px-14 lg:flex")}>
+        <div className="max-w-[400px]">
+          <p className="text-[15px] font-semibold tracking-[-0.01em]">The AI drafts. You decide.</p>
+          <p className="mt-1.5 text-ink-3">
+            Clario answers routine questions on its own and hands you the rest, with a reply already written and the customer&apos;s history beside it.
+          </p>
+        </div>
+        <DraftPreview />
+      </div>
     </div>
   )
 }

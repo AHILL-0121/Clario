@@ -24,17 +24,6 @@ export const FOOTER_PAGE_CONTENT: FooterContentMap = {
       ],
     },
     {
-      slug: "pricing",
-      label: "Pricing",
-      title: "Transparent Pricing",
-      summary: "Choose a plan that matches your support volume, team size, and growth stage.",
-      points: [
-        "Simple tiers for startups, growth teams, and enterprise operations.",
-        "Predictable billing with no hidden platform fees.",
-        "Flexible add-ons for advanced automation and analytics.",
-      ],
-    },
-    {
       slug: "how-it-works",
       label: "How It Works",
       title: "How Clario Works",

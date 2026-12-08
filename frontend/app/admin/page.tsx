@@ -1,11 +1,11 @@
 "use client"
-import { useEffect, useState } from "react"
-import { motion } from "framer-motion"
-import { Building2, Users, Ticket, TrendingUp, ToggleLeft, ToggleRight, Loader2 } from "lucide-react"
-import axios from "axios"
-import { useAuthStore } from "@/lib/store"
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+import { useMemo, useState } from "react"
+import useSWR from "swr"
+import { Loader2, Search } from "lucide-react"
+import { api } from "@/lib/api"
+import { cn, formatDate } from "@/lib/utils"
+import { errorMessage, toast } from "@/hooks/useToast"
+import { Button, Card, EmptyState, ErrorBanner, PageHeader } from "@/components/app/ui"
 
 interface Tenant {
   id: string
@@ -21,153 +21,148 @@ interface Tenant {
 interface Stats {
   total_tenants: number
   active_tenants: number
-  inactive_tenants: number
+  inactive_tenants?: number
   total_users: number
   total_tickets: number
 }
 
 export default function AdminDashboard() {
-  const { token } = useAuthStore()
-  const [stats, setStats] = useState<Stats | null>(null)
-  const [tenants, setTenants] = useState<Tenant[]>([])
-  const [loading, setLoading] = useState(true)
+  const stats = useSWR<Stats>("admin-stats", () => api.get("/api/admin/stats").then((r) => r.data))
+  const tenants = useSWR<Tenant[]>("admin-tenants", () => api.get("/api/admin/tenants").then((r) => r.data))
   const [toggling, setToggling] = useState<string | null>(null)
+  const [q, setQ] = useState("")
 
-  const headers = { Authorization: `Bearer ${token}` }
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    const list = tenants.data ?? []
+    return needle ? list.filter((t) => `${t.name} ${t.slug}`.toLowerCase().includes(needle)) : list
+  }, [tenants.data, q])
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const [statsRes, tenantsRes] = await Promise.all([
-          axios.get(`${API}/api/admin/stats`, { headers }),
-          axios.get(`${API}/api/admin/tenants`, { headers }),
-        ])
-        setStats(statsRes.data)
-        setTenants(tenantsRes.data)
-      } catch (e) {
-        console.error(e)
-      } finally {
-        setLoading(false)
-      }
-    }
-    load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const toggleTenant = async (id: string) => {
-    setToggling(id)
+  const toggleTenant = async (t: Tenant) => {
+    setToggling(t.id)
     try {
-      const res = await axios.patch(`${API}/api/admin/tenants/${id}/toggle`, {}, { headers })
-      setTenants(prev =>
-        prev.map(t => (t.id === id ? { ...t, is_active: res.data.is_active } : t))
-      )
+      const res = await api.patch(`/api/admin/tenants/${t.id}/toggle`, {})
+      const active: boolean = res.data?.is_active ?? !t.is_active
+      await tenants.mutate((prev) => prev?.map((x) => (x.id === t.id ? { ...x, is_active: active } : x)), { revalidate: false })
+      stats.mutate()
+      toast({
+        title: active ? `${t.name} reactivated` : `${t.name} deactivated`,
+        description: active ? "Its users can sign in again." : "Its users are signed out and can't sign in.",
+        action: {
+          label: "Undo",
+          onClick: () =>
+            api
+              .patch(`/api/admin/tenants/${t.id}/toggle`, {})
+              .then(() => {
+                tenants.mutate()
+                stats.mutate()
+              })
+              .catch((err) => toast({ title: "Couldn't undo", description: errorMessage(err), variant: "destructive" })),
+        },
+      })
+    } catch (err) {
+      toast({ title: `Couldn't update ${t.name}`, description: errorMessage(err), variant: "destructive" })
     } finally {
       setToggling(null)
     }
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-[#C8412D]" />
-      </div>
-    )
-  }
-
-  const STAT_CARDS = [
-    { label: "Total Companies", value: stats?.total_tenants ?? 0, icon: Building2, color: "#C8412D" },
-    { label: "Active",          value: stats?.active_tenants ?? 0, icon: TrendingUp, color: "#1E6E4E" },
-    { label: "Total Users",     value: stats?.total_users ?? 0,   icon: Users,      color: "#5A876C" },
-    { label: "Total Tickets",   value: stats?.total_tickets ?? 0, icon: Ticket,     color: "#5A554F" },
+  const s = stats.data
+  const facts: [string, number | undefined][] = [
+    ["Companies", s?.total_tenants],
+    ["Active", s?.active_tenants],
+    ["Users", s?.total_users],
+    ["Tickets", s?.total_tickets],
   ]
 
   return (
-    <div className="p-8 space-y-8 meridian-surface">
-      <div>
-        <p className="text-[10px] uppercase tracking-[0.12em] text-[#9E9890] mb-1">Superuser Only</p>
-        <h1 className="font-display text-4xl text-[#1C1815]">Platform Admin</h1>
-        <p className="text-sm text-[#5A554F] mt-1">All companies on the platform</p>
-      </div>
+    <div>
+      <PageHeader title="Companies" description="Every workspace on the platform. Deactivating a company blocks all of its users immediately." />
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        {STAT_CARDS.map(({ label, value, icon: Icon, color }) => (
-          <motion.div
-            key={label}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="meridian-card p-5"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: color + "1A" }}>
-                <Icon className="h-5 w-5" style={{ color }} />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-[#1C1815]">{value}</p>
-                <p className="text-xs text-[#5A554F]">{label}</p>
-              </div>
-            </div>
-          </motion.div>
+      <dl className="mb-6 grid grid-cols-4 gap-px overflow-hidden rounded-xl border border-line bg-line max-[640px]:grid-cols-2">
+        {facts.map(([label, v]) => (
+          <div key={label} className="bg-panel px-4 py-3">
+            <dt className="text-xs text-ink-3">{label}</dt>
+            <dd className="mt-0.5 font-mono text-[15px] font-medium tnum">{v === undefined ? <span className="skeleton inline-block h-4 w-10" /> : v.toLocaleString()}</dd>
+          </div>
         ))}
+      </dl>
+
+      <div className="mb-2.5 flex items-center gap-3">
+        <label className="flex h-[30px] w-full max-w-[280px] items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-ink-3 focus-within:border-ink-3">
+          <Search className="h-3.5 w-3.5 flex-none" />
+          <span className="sr-only">Filter companies</span>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Filter by name or slug"
+            className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+          />
+        </label>
+        <span className="ml-auto font-mono text-xs text-ink-3 tnum">{rows.length}</span>
       </div>
 
-      {/* Tenants table */}
-      <div className="meridian-card overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E3DDD4]">
-          <h2 className="font-semibold text-[#1C1815]">Companies</h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-[#F4F0E8] text-[#9E9890] text-xs uppercase tracking-wide">
-                <th className="text-left px-6 py-3">Company</th>
-                <th className="text-left px-6 py-3">Slug</th>
-                <th className="text-right px-6 py-3">Users</th>
-                <th className="text-right px-6 py-3">Tickets</th>
-                <th className="text-center px-6 py-3">Status</th>
-                <th className="text-center px-6 py-3">Toggle</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F4F0E8]">
-              {tenants.map(t => (
-                <tr key={t.id} className="hover:bg-[#FEF9F7] transition-colors">
-                  <td className="px-6 py-4 font-medium text-[#1C1815]">{t.name}</td>
-                  <td className="px-6 py-4 text-[#5A554F] font-mono text-xs">{t.slug}</td>
-                  <td className="px-6 py-4 text-right text-[#1C1815]">{t.user_count}</td>
-                  <td className="px-6 py-4 text-right text-[#1C1815]">{t.ticket_count}</td>
-                  <td className="px-6 py-4 text-center">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                      t.is_active ? "bg-[#E8F5EF] text-[#1E6E4E]" : "bg-[#FEF0EE] text-[#C8412D]"
-                    }`}>
-                      {t.is_active ? "Active" : "Inactive"}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-center">
-                    <button
-                      onClick={() => toggleTenant(t.id)}
-                      disabled={toggling === t.id}
-                      className="text-[#5A554F] hover:text-[#C8412D] transition-colors disabled:opacity-40"
-                      title={t.is_active ? "Deactivate" : "Activate"}
-                    >
-                      {toggling === t.id
-                        ? <Loader2 className="h-5 w-5 animate-spin" />
-                        : t.is_active
-                          ? <ToggleRight className="h-5 w-5 text-[#1E6E4E]" />
-                          : <ToggleLeft className="h-5 w-5" />
-                      }
-                    </button>
-                  </td>
+      {tenants.error ? (
+        <ErrorBanner onRetry={() => tenants.mutate()}>Couldn&apos;t load companies. {errorMessage(tenants.error)}</ErrorBanner>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-[13px]">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-ink-3">
+                  <th className="px-4 py-2.5 font-medium">Company</th>
+                  <th className="px-4 py-2.5 font-medium">Plan</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Users</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Tickets</th>
+                  <th className="px-4 py-2.5 font-medium">Joined</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5" />
                 </tr>
-              ))}
-              {tenants.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-6 py-10 text-center text-[#9E9890]">No companies found</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {tenants.isLoading &&
+                  Array.from({ length: 4 }).map((_, i) => (
+                    <tr key={i}>
+                      <td className="px-4 py-3" colSpan={7}>
+                        <div className="skeleton h-3 w-2/3" />
+                      </td>
+                    </tr>
+                  ))}
+                {rows.map((t) => (
+                  <tr key={t.id} className={cn("hover:bg-hover", !t.is_active && "text-ink-3")}>
+                    <td className="px-4 py-2.5">
+                      <p className={cn("font-medium", t.is_active ? "text-ink" : "text-ink-2")}>{t.name}</p>
+                      <p className="font-mono text-[11.5px] text-ink-3">{t.slug}</p>
+                    </td>
+                    <td className="px-4 py-2.5 capitalize">{t.plan || "–"}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tnum">{t.user_count.toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tnum">{t.ticket_count.toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-ink-3">{t.created_at ? formatDate(t.created_at) : "–"}</td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={cn(
+                          "inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium",
+                          t.is_active ? "bg-ok-soft text-ok" : "bg-sunken text-ink-2"
+                        )}
+                      >
+                        <span className="h-[5px] w-[5px] rounded-full bg-current opacity-80" />
+                        {t.is_active ? "Active" : "Inactive"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <Button size="sm" variant={t.is_active ? "danger" : "default"} onClick={() => toggleTenant(t)} disabled={toggling === t.id}>
+                        {toggling === t.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {t.is_active ? "Deactivate" : "Reactivate"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!tenants.isLoading && rows.length === 0 && <EmptyState title={q ? "No matches" : "No companies yet"} />}
+        </Card>
+      )}
     </div>
   )
 }

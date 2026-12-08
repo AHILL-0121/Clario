@@ -1,132 +1,67 @@
 "use client"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { useState } from "react"
-import {
-  LayoutDashboard, Ticket, Users, BarChart3,
-  Settings, LogOut, Zap,
-  BookOpen, UserCog, ShieldCheck,
-  PanelLeft,
-} from "lucide-react"
+import { LogOut } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/lib/store"
+import { routeFor, type NavItem } from "@/lib/roles"
+import { Avatar, Mark } from "@/components/app/ui"
 
-type NavItem = { href: string; label: string; icon: React.ElementType }
-
-const NAV_BY_ROLE: Record<string, NavItem[]> = {
-  owner: [
-    { href: "/dashboard",            label: "Dashboard",  icon: LayoutDashboard },
-    { href: "/dashboard/tickets",    label: "Tickets",    icon: Ticket },
-    { href: "/dashboard/customers",  label: "Customers",  icon: Users },
-    { href: "/dashboard/analytics",  label: "Analytics",  icon: BarChart3 },
-    { href: "/dashboard/team",       label: "Team",       icon: UserCog },
-    { href: "/dashboard/kb",         label: "Knowledge Base", icon: BookOpen },
-    { href: "/dashboard/policies",   label: "Policies",   icon: ShieldCheck },
-    { href: "/dashboard/settings",   label: "Settings",   icon: Settings },
-  ],
-  tenant_admin: [
-    { href: "/dashboard",            label: "Dashboard",  icon: LayoutDashboard },
-    { href: "/dashboard/tickets",    label: "Tickets",    icon: Ticket },
-    { href: "/dashboard/customers",  label: "Customers",  icon: Users },
-    { href: "/dashboard/team",       label: "Team",       icon: UserCog },
-    { href: "/dashboard/kb",         label: "Knowledge Base", icon: BookOpen },
-    { href: "/dashboard/policies",   label: "Policies",   icon: ShieldCheck },
-  ],
-  manager: [
-    { href: "/dashboard",            label: "Dashboard",  icon: LayoutDashboard },
-    { href: "/dashboard/tickets",    label: "Tickets",    icon: Ticket },
-    { href: "/dashboard/customers",  label: "Customers",  icon: Users },
-  ],
-  agent: [
-    { href: "/dashboard",            label: "Dashboard",  icon: LayoutDashboard },
-    { href: "/dashboard/tickets",    label: "Tickets",    icon: Ticket },
-    { href: "/dashboard/ai",         label: "AI Chat",    icon: Zap },
-  ],
-}
-
-export default function Sidebar() {
+/** 56px icon rail with hover labels (sampleUI.html); a bottom tab bar below 960px. */
+export default function Sidebar({ nav, badgeHref }: { nav: NavItem[]; badgeHref?: string }) {
   const pathname = usePathname()
   const router = useRouter()
   const { user, logout } = useAuthStore()
-  const [collapsed, setCollapsed] = useState(false)
+  const active = routeFor(pathname)?.href ?? (nav.find((n) => pathname === n.href)?.href)
+  const settings = nav.find((n) => n.href.endsWith("/settings"))
+  const main = nav.filter((n) => n !== settings)
 
-  const role = user?.role ?? "agent"
-  const NAV: NavItem[] = NAV_BY_ROLE[role] ?? NAV_BY_ROLE.agent
-
-  return (
-    <aside
+  const item = ({ href, label, icon: Icon }: NavItem) => (
+    <Link
+      key={href}
+      href={href}
+      aria-label={label}
+      aria-current={active === href ? "page" : undefined}
       className={cn(
-        "meridian-sidebar sticky top-0 h-screen border-r border-white/10 flex flex-col overflow-hidden transition-all duration-500",
-        collapsed ? "w-[60px]" : "w-[240px]"
+        "group relative grid h-9 w-9 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-hover hover:text-ink",
+        active === href && "bg-panel text-ink shadow-[inset_0_0_0_1px_rgb(var(--c-line))]"
       )}
     >
-      <div className="px-5 pt-6 pb-5 border-b border-white/10 flex-shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="font-display text-[22px] leading-none text-[#F4F0E8]">
-            {collapsed ? "C" : "Clario"}
-          </div>
-        </div>
-        {!collapsed && (
-          <span className="inline-flex mt-2 px-2 py-0.5 rounded bg-[#C8412D] text-[#F4F0E8] text-[9px] uppercase tracking-[0.08em]">
-            Meridian UI
-          </span>
-        )}
+      <Icon className="h-4 w-4" strokeWidth={1.7} />
+      {badgeHref === href && (
+        <span className="absolute right-[5px] top-[5px] h-[7px] w-[7px] rounded-full bg-crit shadow-[0_0_0_2px_rgb(var(--c-canvas))]" />
+      )}
+      <span className="pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-30 -translate-x-1 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs font-medium text-canvas opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100 max-[959px]:hidden">
+        {label}
+      </span>
+    </Link>
+  )
+
+  return (
+    <nav
+      aria-label="Primary"
+      className="row-span-2 flex flex-col items-center gap-0.5 border-r border-line bg-canvas py-2.5 max-[959px]:row-span-1 max-[959px]:row-start-3 max-[959px]:flex-row max-[959px]:justify-around max-[959px]:border-r-0 max-[959px]:border-t max-[959px]:px-1 max-[959px]:py-0"
+    >
+      <div className="mb-3.5 grid h-8 w-8 place-items-center text-ink max-[959px]:hidden" title="Clario">
+        <Mark className="h-[22px] w-[22px]" />
       </div>
-
-      <div className="flex-1 py-3">
-        {!collapsed && (
-          <div className="px-5 pb-1 text-[9px] uppercase tracking-[0.1em] text-white/30">Navigation</div>
-        )}
-        <nav className="space-y-0.5">
-          {NAV.map(({ href, label, icon: Icon }) => {
-            const active = pathname === href || (href !== "/dashboard" && pathname.startsWith(href))
-            return (
-              <Link
-                key={href}
-                href={href}
-                className={cn(
-                  "group relative flex items-center gap-3 px-4 py-[9px] text-[13px] transition-colors border-l-2",
-                  active
-                    ? "bg-white/10 text-[#F4F0E8] border-l-[#C8412D]"
-                    : "text-[#9E9890] border-l-transparent hover:bg-white/5 hover:text-[#F4F0E8]"
-                )}
-                title={collapsed ? label : undefined}
-              >
-                <Icon className="h-[18px] w-[18px] opacity-80 group-hover:opacity-100" />
-                {!collapsed && <span className="truncate">{label}</span>}
-              </Link>
-            )
-          })}
-        </nav>
-      </div>
-
-      <div className="px-4 py-4 border-t border-white/10 space-y-2 flex-shrink-0">
-        <button
-          type="button"
-          onClick={() => setCollapsed((value) => !value)}
-          className="w-full flex items-center gap-2 px-0 py-2 text-[#5A554F] hover:text-[#9E9890] transition-colors text-xs"
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          <PanelLeft className="h-4 w-4" />
-          {!collapsed && <span>{collapsed ? "Expand" : "Collapse sidebar"}</span>}
-        </button>
-
-        <button
-          className="w-full flex items-center gap-2 rounded-md px-2 py-2 hover:bg-white/5 transition-colors"
-          onClick={() => { logout(); router.push("/login") }}
-          title={collapsed ? "Sign out" : undefined}
-        >
-          <LogOut className="h-4 w-4 text-[#9E9890]" />
-          {!collapsed && (
-            <div className="min-w-0 text-left">
-              <p className="text-xs text-[#F4F0E8] truncate">{user?.full_name}</p>
-              <p className="text-[11px] text-[#9E9890] truncate">{user?.email}</p>
-            </div>
-          )}
-        </button>
-      </div>
-
-    </aside>
+      {main.map(item)}
+      <div className="flex-1 max-[959px]:hidden" />
+      {settings && item(settings)}
+      <button
+        onClick={() => {
+          logout()
+          router.push("/login")
+        }}
+        className="group relative mt-1.5 grid h-9 w-9 place-items-center rounded-lg hover:bg-hover max-[959px]:hidden"
+        aria-label={`Sign out ${user?.full_name ?? ""}`}
+      >
+        <Avatar name={user?.full_name ?? "?"} className="group-hover:hidden" />
+        <LogOut className="hidden h-4 w-4 text-ink-2 group-hover:block" strokeWidth={1.7} />
+        <span className="pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-30 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs font-medium text-canvas opacity-0 transition group-hover:opacity-100">
+          Sign out · {user?.email}
+        </span>
+      </button>
+    </nav>
   )
 }
-

@@ -1,11 +1,10 @@
 "use client"
 import { useEffect, useState } from "react"
-import { motion } from "framer-motion"
-import { ShieldCheck, Save, Loader2 } from "lucide-react"
-import axios from "axios"
-import { useAuthStore } from "@/lib/store"
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+import useSWR from "swr"
+import { Check, Loader2 } from "lucide-react"
+import { api } from "@/lib/api"
+import { errorMessage, toast } from "@/hooks/useToast"
+import { Button, Card, CardHead, ErrorBanner, Input, PageHeader, SettingRow, Switch, Textarea } from "@/components/app/ui"
 
 interface Policies {
   tenant_id: string
@@ -17,158 +16,183 @@ interface Policies {
   updated_at: string
 }
 
-export default function PoliciesPage() {
-  const { token } = useAuthStore()
-  const headers = { Authorization: `Bearer ${token}` }
+type Editable = Pick<
+  Policies,
+  "escalation_threshold" | "auto_draft_enabled" | "auto_escalate_enabled" | "max_response_time_hours" | "welcome_message"
+>
 
-  const [policies, setPolicies] = useState<Policies | null>(null)
-  const [loading, setLoading] = useState(true)
+/** Same visual as the frustration gauge in the ticket workspace, with the threshold as the dashed marker. */
+function ThresholdPreview({ value }: { value: number }) {
+  return (
+    <div className="w-full">
+      <div className="relative h-2 rounded-full bg-sunken">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-ink-3/40" style={{ width: `${value * 100}%` }} />
+        <div className="absolute inset-y-0 right-0 rounded-r-full bg-crit/25" style={{ left: `${value * 100}%` }} />
+        <div className="absolute -bottom-1 -top-1 w-px border-l border-dashed border-crit" style={{ left: `${value * 100}%` }} aria-hidden />
+      </div>
+      <div className="mt-1.5 flex justify-between text-[11.5px] text-ink-3">
+        <span>calm · AI keeps handling</span>
+        <span className="text-crit">escalates to a human</span>
+      </div>
+    </div>
+  )
+}
+
+export default function PoliciesPage() {
+  const { data, error, isLoading, mutate } = useSWR<Policies>("tenant-policies", () => api.get("/api/tenant-admin/policies").then((r) => r.data))
+  const [form, setForm] = useState<Editable | null>(null)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
 
   useEffect(() => {
-    axios.get(`${API}/api/tenant-admin/policies`, { headers })
-      .then(r => setPolicies(r.data))
-      .finally(() => setLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (data && !form) setForm(data)
+  }, [data, form])
+
+  const dirty =
+    !!form &&
+    !!data &&
+    (["escalation_threshold", "auto_draft_enabled", "auto_escalate_enabled", "max_response_time_hours", "welcome_message"] as const).some(
+      (k) => (form[k] ?? "") !== (data[k] ?? "")
+    )
+
+  const set = <K extends keyof Editable>(k: K, v: Editable[K]) => setForm((f) => (f ? { ...f, [k]: v } : f))
 
   const handleSave = async () => {
-    if (!policies) return
-    setSaving(true); setSaved(false)
-    await axios.put(`${API}/api/tenant-admin/policies`, {
-      escalation_threshold: policies.escalation_threshold,
-      auto_draft_enabled: policies.auto_draft_enabled,
-      auto_escalate_enabled: policies.auto_escalate_enabled,
-      max_response_time_hours: policies.max_response_time_hours,
-      welcome_message: policies.welcome_message,
-    }, { headers })
-    setSaving(false); setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
+    if (!form) return
+    setSaving(true)
+    try {
+      const res = await api.put("/api/tenant-admin/policies", {
+        escalation_threshold: form.escalation_threshold,
+        auto_draft_enabled: form.auto_draft_enabled,
+        auto_escalate_enabled: form.auto_escalate_enabled,
+        max_response_time_hours: form.max_response_time_hours,
+        welcome_message: form.welcome_message,
+      })
+      await mutate(res.data, { revalidate: false })
+      setForm(res.data)
+      toast({ title: "Policies saved", description: "New tickets use these rules right away." })
+    } catch (err) {
+      toast({ title: "Couldn't save policies", description: errorMessage(err), variant: "destructive" })
+    } finally {
+      setSaving(false)
+    }
   }
 
-  if (loading || !policies) {
+  const header = (
+    <PageHeader
+      title="Policies"
+      description="How far Clario can go on its own, when it hands off to a person, and what customers see first."
+    />
+  )
+
+  if (error && !form) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-7 w-7 animate-spin text-[#C8412D]" />
-      </div>
+      <>
+        {header}
+        <ErrorBanner onRetry={() => mutate()}>Couldn&apos;t load policies. {errorMessage(error)}</ErrorBanner>
+      </>
     )
   }
 
-  const TOGGLE_CLASS = "relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer"
-  const KNOB_CLASS = "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
-
-  const Toggle = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
-    <button
-      type="button"
-      onClick={() => onChange(!value)}
-      className={`${TOGGLE_CLASS} ${value ? "bg-[#1E6E4E]" : "bg-[#D1D5DB]"}`}
-    >
-      <span className={`${KNOB_CLASS} ${value ? "translate-x-6" : "translate-x-1"}`} />
-    </button>
-  )
+  if (isLoading || !form) {
+    return (
+      <>
+        {header}
+        <Card className="space-y-4 p-5">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="space-y-2">
+              <div className="skeleton h-3 w-1/4" />
+              <div className="skeleton h-3 w-2/3" />
+            </div>
+          ))}
+        </Card>
+      </>
+    )
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.12em] text-[#9E9890] mb-1">Owner Only · Guardrails</p>
-          <h1 className="font-display text-4xl text-[#1C1815] flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-[#5A876C]" /> Policies
-          </h1>
-          <p className="text-sm text-[#5A554F] mt-1">Configure AI behaviour and escalation rules for your company</p>
-        </div>
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className="flex items-center gap-2 px-4 py-2 bg-[#C8412D] text-[#F4F0E8] rounded-xl text-sm font-medium hover:bg-[#B43A28] disabled:opacity-50 transition-colors"
+    <div className="mx-auto max-w-[820px]">
+      {header}
+
+      <Card className="mb-3.5 divide-y divide-line">
+        <CardHead title="AI drafting" />
+        <SettingRow title="Draft replies for review" description="When a customer writes in, Clario prepares a reply for an agent to send, edit or discard.">
+          <Switch label="Draft replies for review" checked={form.auto_draft_enabled} onChange={(v) => set("auto_draft_enabled", v)} />
+        </SettingRow>
+      </Card>
+
+      <Card className="mb-3.5 divide-y divide-line">
+        <CardHead title="Escalation" />
+        <SettingRow
+          title="Escalate automatically"
+          description="When a customer reaches the threshold, move the ticket to Escalated and notify the team. Off: the score is shown but nobody is alerted."
         >
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          {saved ? "Saved!" : "Save Changes"}
-        </button>
-      </div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="meridian-card divide-y divide-[#F4F0E8]"
-      >
-        {/* Escalation threshold */}
-        <div className="px-6 py-5 flex items-center justify-between gap-8">
-          <div className="flex-1">
-            <p className="font-medium text-[#1C1815] text-sm">Escalation Threshold</p>
-            <p className="text-xs text-[#5A554F] mt-0.5">
-              AI confidence score below this value triggers escalation to a human agent (0 = always escalate, 1 = never)
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
+          <Switch label="Escalate automatically" checked={form.auto_escalate_enabled} onChange={(v) => set("auto_escalate_enabled", v)} />
+        </SettingRow>
+        <SettingRow
+          stack
+          disabled={!form.auto_escalate_enabled}
+          title="Frustration threshold"
+          description="Score from 0 (calm) to 1 (furious). Lower means people step in sooner."
+        >
+          <div className="flex items-center gap-4">
             <input
-              type="range" min={0} max={1} step={0.05}
-              value={policies.escalation_threshold}
-              onChange={e => setPolicies(p => p ? { ...p, escalation_threshold: parseFloat(e.target.value) } : p)}
-              className="w-32 accent-[#C8412D]"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={form.escalation_threshold}
+              onChange={(e) => set("escalation_threshold", parseFloat(e.target.value))}
+              className="w-full max-w-[280px] accent-[rgb(var(--c-ink))]"
+              aria-label="Frustration threshold"
             />
-            <span className="w-10 text-sm font-mono text-[#1C1815] text-right">
-              {policies.escalation_threshold.toFixed(2)}
-            </span>
+            <span className="w-10 text-right font-mono text-[13px] tnum">{form.escalation_threshold.toFixed(2)}</span>
           </div>
-        </div>
-
-        {/* Auto draft */}
-        <div className="px-6 py-5 flex items-center justify-between">
-          <div>
-            <p className="font-medium text-[#1C1815] text-sm">Auto-Draft AI Replies</p>
-            <p className="text-xs text-[#5A554F] mt-0.5">Automatically create draft responses using AI before agent review</p>
+          <ThresholdPreview value={form.escalation_threshold} />
+        </SettingRow>
+        <SettingRow title="Response-time target" description="Tickets waiting longer than this without a reply are flagged as overdue.">
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min={1}
+              max={168}
+              value={form.max_response_time_hours}
+              onChange={(e) => set("max_response_time_hours", Math.min(168, Math.max(1, parseInt(e.target.value) || 1)))}
+              className="w-20 text-right font-mono tnum"
+              aria-label="Response-time target in hours"
+            />
+            <span className="text-ink-3">hours</span>
           </div>
-          <Toggle
-            value={policies.auto_draft_enabled}
-            onChange={v => setPolicies(p => p ? { ...p, auto_draft_enabled: v } : p)}
-          />
-        </div>
+        </SettingRow>
+      </Card>
 
-        {/* Auto escalate */}
-        <div className="px-6 py-5 flex items-center justify-between">
-          <div>
-            <p className="font-medium text-[#1C1815] text-sm">Auto-Escalate Low-Confidence Tickets</p>
-            <p className="text-xs text-[#5A554F] mt-0.5">Immediately escalate when AI confidence drops below threshold</p>
-          </div>
-          <Toggle
-            value={policies.auto_escalate_enabled}
-            onChange={v => setPolicies(p => p ? { ...p, auto_escalate_enabled: v } : p)}
-          />
-        </div>
-
-        {/* Max response time */}
-        <div className="px-6 py-5 flex items-center justify-between gap-8">
-          <div className="flex-1">
-            <p className="font-medium text-[#1C1815] text-sm">Max Response Time (hours)</p>
-            <p className="text-xs text-[#5A554F] mt-0.5">SLA target — tickets open longer than this are flagged</p>
-          </div>
-          <input
-            type="number" min={1} max={168}
-            value={policies.max_response_time_hours}
-            onChange={e => setPolicies(p => p ? { ...p, max_response_time_hours: parseInt(e.target.value) || 24 } : p)}
-            className="w-24 px-3 py-2 border border-[#E3DDD4] rounded-lg text-sm text-right focus:ring-2 focus:ring-[#C8412D33] focus:border-[#C8412D] outline-none"
-          />
-        </div>
-
-        {/* Welcome message */}
-        <div className="px-6 py-5 space-y-2">
-          <p className="font-medium text-[#1C1815] text-sm">Chat Welcome Message</p>
-          <p className="text-xs text-[#5A554F]">Shown at the start of every customer chat session</p>
-          <textarea
+      <Card className="mb-3.5">
+        <CardHead title="Chat welcome message" aside="the first message customers see" />
+        <div className="px-4 py-4">
+          <Textarea
             rows={3}
-            value={policies.welcome_message ?? ""}
-            onChange={e => setPolicies(p => p ? { ...p, welcome_message: e.target.value } : p)}
+            value={form.welcome_message ?? ""}
+            onChange={(e) => set("welcome_message", e.target.value)}
             placeholder="Hi! How can we help you today?"
-            className="w-full px-4 py-2.5 rounded-xl border border-[#E3DDD4] text-sm focus:ring-2 focus:ring-[#C8412D33] focus:border-[#C8412D] outline-none resize-none"
+            className="resize-none"
+            aria-label="Chat welcome message"
           />
         </div>
-      </motion.div>
+      </Card>
 
-      {policies.updated_at && (
-        <p className="text-xs text-[#9E9890]">Last updated: {new Date(policies.updated_at).toLocaleString()}</p>
-      )}
+      <div className="sticky bottom-0 flex items-center justify-end gap-2.5 bg-gradient-to-b from-transparent via-canvas/90 to-canvas pb-1 pt-4">
+        <span className="mr-auto text-xs text-ink-3">
+          {dirty ? "Unsaved changes" : data?.updated_at ? `Last saved ${new Date(data.updated_at).toLocaleString()}` : ""}
+        </span>
+        {dirty && (
+          <Button variant="ghost" onClick={() => data && setForm(data)} disabled={saving}>
+            Reset
+          </Button>
+        )}
+        <Button variant="primary" onClick={handleSave} disabled={saving || !dirty}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          Save policies
+        </Button>
+      </div>
     </div>
   )
 }
