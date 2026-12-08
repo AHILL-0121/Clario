@@ -15,4 +15,6 @@ class Embedding(Base):
     source_id: Mapped[str] = mapped_column(String(255), nullable=True)
     chunk_text: Mapped[str] = mapped_column(Text, nullable=False)
     faiss_index_id: Mapped[int] = mapped_column(nullable=True)             # row id in FAISS flat index
+    # Embedding vector (source of truth; FAISS indexes are rebuilt from this column)
+    vector: Mapped[list] = mapped_column(ARRAY(REAL), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

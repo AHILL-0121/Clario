@@ -3,7 +3,8 @@ Email Notification Service
 Handles sending escalation notifications and ticket links to customers
 """
 
-import smtplib
+import html
+import aiosmtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Optional
@@ -41,6 +42,14 @@ class EmailService:
             # Generate shareable link
             ticket_link = f"{self.frontend_url}/ticket/{share_token}"
 
+            # Untrusted values (from public chat input) must be escaped in HTML (S-13)
+            safe_name = html.escape(customer_name or "Customer")
+            safe_subject = html.escape(subject or "")
+            safe_ticket_id = html.escape(ticket_id[:8])
+            safe_link = html.escape(ticket_link, quote=True)
+            # Strip CR/LF so the subject can't inject extra mail headers
+            header_subject = " ".join((subject or "").split())
+
             # Create HTML email
             html_content = f"""
             <!DOCTYPE html>
@@ -64,7 +73,7 @@ class EmailService:
                         <h1 style="margin: 0; font-size: 24px;">Your Support Request Has Been Escalated</h1>
                     </div>
                     <div class="content">
-                        <p>Hi {customer_name},</p>
+                        <p>Hi {safe_name},</p>
 
                         <div class="alert-box">
                             <strong>⚠️ Important Update</strong><br>
@@ -73,14 +82,14 @@ class EmailService:
 
                         <div class="ticket-info">
                             <strong>Ticket Details:</strong><br>
-                            <strong>Subject:</strong> {subject}<br>
-                            <strong>Ticket ID:</strong> {ticket_id[:8]}...
+                            <strong>Subject:</strong> {safe_subject}<br>
+                            <strong>Ticket ID:</strong> {safe_ticket_id}...
                         </div>
 
                         <p>Our support specialists are now reviewing your case and will respond as soon as possible. You can continue the conversation and track progress in real-time using the link below:</p>
 
                         <center>
-                            <a href="{ticket_link}" class="button">View & Continue Conversation →</a>
+                            <a href="{safe_link}" class="button">View & Continue Conversation →</a>
                         </center>
 
                         <p style="font-size: 14px; color: #5A554F;">
@@ -111,7 +120,7 @@ class EmailService:
             msg = MIMEMultipart('alternative')
             msg['From'] = self.from_email
             msg['To'] = customer_email
-            msg['Subject'] = f"🔔 Your Support Request Has Been Escalated - {subject}"
+            msg['Subject'] = f"🔔 Your Support Request Has Been Escalated - {header_subject}"
 
             # Create plain text fallback
             text_content = f"""
@@ -133,11 +142,16 @@ class EmailService:
             msg.attach(MIMEText(text_content, 'plain'))
             msg.attach(MIMEText(html_content, 'html'))
 
-            # Send email
-            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
-                server.starttls()
-                server.login(self.smtp_user, self.smtp_password)
-                server.send_message(msg)
+            # Send email without blocking the event loop (W-15)
+            await aiosmtplib.send(
+                msg,
+                hostname=self.smtp_host,
+                port=self.smtp_port,
+                username=self.smtp_user,
+                password=self.smtp_password,
+                start_tls=True,
+                timeout=30,
+            )
 
             log.info("Escalation email sent successfully", ticket_id=ticket_id, customer_email=customer_email)
             return True

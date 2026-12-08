@@ -9,7 +9,7 @@ import importlib
 import httpx
 import redis.asyncio as aioredis
 from sqlalchemy import text
-from app.config import settings
+from app.config import settings, validate_secret_key
 from app.database import engine
 
 
@@ -119,6 +119,14 @@ def print_config_summary():
 # ── Master runner ────────────────────────────────────────────────────────────
 async def run_startup_checks(*, abort_on_db_fail: bool = True):
     silence_noisy_loggers()
+    # S-06: abort on a default/weak JWT secret (loud warning only when DEBUG=true)
+    try:
+        secret_warning = validate_secret_key(settings)
+    except RuntimeError as exc:
+        log.critical(str(exc))
+        raise
+    if secret_warning:
+        log.warning("!" * 20 + " " + secret_warning + " " + "!" * 20)
     print_config_summary()
 
     log.info("🔍  Running startup connectivity checks…")

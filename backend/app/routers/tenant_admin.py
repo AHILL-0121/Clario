@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,8 +17,26 @@ from app.models.tenant_settings import TenantSettings
 from app.models.user import User, UserRole
 from app.routers.auth import get_current_user
 from app.core.security import hash_password
+from app.services.rag_service import RAGService, KB_SOURCE_TYPE, kb_entry_text
+from app.services.quota import check_agent_quota, sync_agents_used
+
+try:
+    import structlog
+    log = structlog.get_logger()
+except ImportError:  # pragma: no cover
+    import logging
+    log = logging.getLogger(__name__)
 
 router = APIRouter()
+rag_service = RAGService()
+
+
+async def _index_kb_entry(entry_id: str, tenant_id: str, title: str, content: str):
+    """Background task: embed a KB article so the AI can retrieve it (W-01)."""
+    try:
+        await rag_service.ingest_text(kb_entry_text(title, content), tenant_id, KB_SOURCE_TYPE, entry_id)
+    except Exception as exc:
+        log.error("KB indexing failed", kb_id=entry_id, error=str(exc))
 
 
 # ── dependency ────────────────────────────────────────────────────────────────
@@ -41,6 +59,11 @@ class KBEntryCreate(BaseModel):
     title: str = Field(..., max_length=500)
     content: str
     source_type: str = "manual"  # manual | import | webhook
+
+
+class KBEntryUpdate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+    content: str = Field(..., min_length=1)
 
 
 class KBEntryOut(BaseModel):
@@ -124,6 +147,7 @@ async def list_kb_entries(
 @router.post("/kb", response_model=KBEntryOut, status_code=201)
 async def create_kb_entry(
     payload: KBEntryCreate,
+    bg: BackgroundTasks,
     actor: User = Depends(require_tenant_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -141,6 +165,39 @@ async def create_kb_entry(
     db.add(entry)
     await db.commit()
     await db.refresh(entry)
+    bg.add_task(_index_kb_entry, str(entry.id), str(entry.tenant_id), entry.title, entry.content)
+    return KBEntryOut(
+        id=str(entry.id),
+        title=entry.title,
+        content=entry.content,
+        source_type=entry.source_type,
+        created_at=entry.created_at.isoformat(),
+        updated_at=entry.updated_at.isoformat(),
+    )
+
+
+@router.put("/kb/{entry_id}", response_model=KBEntryOut)
+async def update_kb_entry(
+    entry_id: UUID,
+    payload: KBEntryUpdate,
+    bg: BackgroundTasks,
+    actor: User = Depends(require_tenant_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(KBEntry).where(KBEntry.id == entry_id, KBEntry.tenant_id == actor.tenant_id)
+    )
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="KB entry not found")
+    entry.title = payload.title
+    entry.content = payload.content
+    entry.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(entry)
+    # Swap the old vectors for the new text so drafts never cite the stale version (W-01)
+    await rag_service.delete_source(str(actor.tenant_id), KB_SOURCE_TYPE, str(entry.id))
+    bg.add_task(_index_kb_entry, str(entry.id), str(entry.tenant_id), entry.title, entry.content)
     return KBEntryOut(
         id=str(entry.id),
         title=entry.title,
@@ -165,6 +222,8 @@ async def delete_kb_entry(
         raise HTTPException(status_code=404, detail="KB entry not found")
     await db.delete(entry)
     await db.commit()
+    # Remove its vectors so the AI stops citing a deleted article (W-01)
+    await rag_service.delete_source(str(actor.tenant_id), KB_SOURCE_TYPE, str(entry_id))
 
 
 # ── Team endpoints ────────────────────────────────────────────────────────────
@@ -205,6 +264,9 @@ async def create_team_member(
     if existing_res.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    # D-02: enforce the plan's seat limit (402 when full)
+    await check_agent_quota(db, actor.tenant_id)
+
     role_map = {"agent": UserRole.AGENT, "manager": UserRole.MANAGER}
     new_user = User(
         id=uuid4(),
@@ -215,6 +277,8 @@ async def create_team_member(
         role=role_map[payload.role],
     )
     db.add(new_user)
+    await db.flush()
+    await sync_agents_used(db, actor.tenant_id)
     await db.commit()
     await db.refresh(new_user)
     return TeamMemberOut(
@@ -241,6 +305,8 @@ async def deactivate_team_member(
     if member.role not in (UserRole.AGENT, UserRole.MANAGER):
         raise HTTPException(status_code=403, detail="Cannot deactivate admin/owner accounts")
     member.is_active = False  # type: ignore[assignment]
+    await db.flush()
+    await sync_agents_used(db, actor.tenant_id)
     await db.commit()
 
 

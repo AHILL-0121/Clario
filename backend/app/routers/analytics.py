@@ -6,7 +6,8 @@ from app.models.user import User, UserRole
 from app.models.ticket import Ticket, TicketStatus
 from app.models.analytics import WeeklyMetric
 from app.core.security import get_current_user
-from app.services.analytics_service import AnalyticsService
+from app.services.analytics_service import AnalyticsService, compute_automation_rate
+from app.services.tenant_policy import load_tenant_policy
 from typing import List
 from datetime import date
 
@@ -33,11 +34,16 @@ async def dashboard_summary(
     escalated = await db.execute(select(func.count()).where(Ticket.tenant_id == tid, Ticket.status == TicketStatus.ESCALATED))
     closed = await db.execute(select(func.count()).where(Ticket.tenant_id == tid, Ticket.status == TicketStatus.CLOSED))
 
+    automation = await compute_automation_rate(db, tid)
+    policy = await load_tenant_policy(db, tid)
+
     return {
         "total_tickets": total.scalar(),
         "open_tickets": open_c.scalar(),
         "escalated_tickets": escalated.scalar(),
         "closed_tickets": closed.scalar(),
+        "automation_rate": automation["rate"],  # 0..1: resolved with no agent message / resolved
+        "escalation_threshold": policy.escalation_threshold,
     }
 
 

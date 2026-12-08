@@ -21,6 +21,16 @@ celery_app.conf.update(
             "task": "app.workers.tasks.generate_all_weekly_reports",
             "schedule": crontab(hour=7, minute=0, day_of_week=1),
         },
+        # Flag / escalate tickets that breached the tenant's SLA (W-02)
+        "sla-check": {
+            "task": "app.workers.tasks.check_sla_breaches",
+            "schedule": crontab(minute="*/15"),
+        },
+        # Reset monthly ticket usage on the 1st of each month at 00:05 UTC (D-02)
+        "monthly-usage-reset": {
+            "task": "app.workers.tasks.reset_monthly_usage",
+            "schedule": crontab(minute=5, hour=0, day_of_month=1),
+        },
         # Process IMAP email inbox every 5 minutes
         "imap-poll": {
             "task": "app.workers.tasks.poll_imap_inbox",

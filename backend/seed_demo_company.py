@@ -24,7 +24,9 @@ from app.models.kb_entry import KBEntry
 
 # ── IDs ──────────────────────────────────────────────────────────────────────
 TENANT_ID = uuid.UUID("0c1ef5be-4fde-4bf7-ae8e-3f56cb174828")  # Demo Company
-DEFAULT_PASSWORD = "Clario@2026!"
+from app.core.seed_guard import require_seed_password  # noqa: E402
+
+DEFAULT_PASSWORD = require_seed_password()  # I-07: from SEED_PASSWORD, DEBUG only
 TENANT_SLUG = "demo-company"
 
 def now(offset_days=0, offset_hours=0):

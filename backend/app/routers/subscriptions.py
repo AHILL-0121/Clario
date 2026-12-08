@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.subscription import Subscription, PlanType
 from app.core.security import get_current_user
 from app.config import settings
@@ -45,12 +45,20 @@ async def get_subscription(
     return sub
 
 
+# Roles allowed to change the plan. TODO(billing): once payments exist, the plan
+# change must be applied only from a verified payment event (e.g. Stripe webhook),
+# not directly from this endpoint.
+_PLAN_CHANGE_ROLES = {UserRole.OWNER, UserRole.ADMIN}
+
+
 @router.post("/upgrade")
 async def upgrade_plan(
     body: UpgradeRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.role not in _PLAN_CHANGE_ROLES:
+        raise HTTPException(status_code=403, detail="Only the account owner can change the subscription plan")
     limits = PLAN_LIMITS[body.plan]
     await db.execute(
         update(Subscription)

@@ -34,5 +34,9 @@ async def websocket_endpoint(
             # Keep-alive: accept ping frames from client
             await websocket.receive_text()
     except WebSocketDisconnect:
-        manager.disconnect(websocket, tenant_id)
         log.info("WebSocket disconnected", tenant_id=str(tenant_id))
+    except Exception as exc:
+        log.warning("WebSocket closed with error", tenant_id=str(tenant_id), error=str(exc))
+    finally:
+        # Always drop the socket from the registry, whatever ended the loop (I-06)
+        manager.disconnect(websocket, tenant_id)

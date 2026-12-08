@@ -4,14 +4,16 @@ import uuid
 import bcrypt as _bcrypt
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.config import settings
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, UserRole
+from app.models.tenant import Tenant
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -63,7 +65,21 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    await ensure_tenant_active(user, db)
     return user
+
+
+async def ensure_tenant_active(user: User, db: AsyncSession) -> None:
+    """
+    Reject users whose tenant has been deactivated (403).
+    Platform admins are not bound to a tenant, so they are never blocked here.
+    """
+    if user.role == UserRole.ADMIN or user.tenant_id is None:
+        return
+    result = await db.execute(select(Tenant.is_active).where(Tenant.id == user.tenant_id))
+    tenant_active = result.scalar_one_or_none()
+    if tenant_active is False or tenant_active is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization account is inactive")
 
 
 def get_tenant_id(current_user: User = Depends(get_current_user)) -> uuid.UUID:
@@ -71,6 +87,7 @@ def get_tenant_id(current_user: User = Depends(get_current_user)) -> uuid.UUID:
 
 
 # ── HMAC webhook signature verification ─────────────────────────────────────
+# Kept for backward compatibility; provider-specific verifiers live in app.core.webhook_signatures.
 def verify_hmac_signature(payload: bytes, secret: str, signature: str) -> bool:
-    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature.removeprefix("sha256="))
+    from app.core.webhook_signatures import verify_hex_hmac
+    return verify_hex_hmac(payload, secret, signature)

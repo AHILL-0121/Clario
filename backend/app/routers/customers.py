@@ -7,7 +7,7 @@ from app.database import get_db
 from app.models.user import User
 from app.models.customer import Customer
 from app.schemas.customer import CustomerCreate, CustomerOut
-from app.core.security import get_current_user
+from app.core.permissions import require_staff, require_supervisor
 
 router = APIRouter()
 
@@ -16,7 +16,7 @@ router = APIRouter()
 async def create_customer(
     body: CustomerCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_supervisor),  # S-10: agents are read-only
 ):
     customer = Customer(tenant_id=current_user.tenant_id, **body.model_dump())
     db.add(customer)
@@ -31,7 +31,7 @@ async def list_customers(
     skip: int = 0,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff),
 ):
     q = select(Customer).where(Customer.tenant_id == current_user.tenant_id)
     if search:
@@ -50,7 +50,7 @@ async def list_customers(
 async def get_customer(
     customer_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff),
 ):
     result = await db.execute(
         select(Customer).where(Customer.id == customer_id, Customer.tenant_id == current_user.tenant_id)

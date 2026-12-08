@@ -9,7 +9,7 @@ Creates a new tenant and seeds:
   - 10 KB articles (logistics FAQs and policies)
   - Tenant settings tuned for logistics SLA
 
-All passwords: Clario@2026!
+All passwords: $SEED_PASSWORD
 """
 import asyncio, sys, uuid
 from datetime import datetime, timedelta, timezone
@@ -29,7 +29,9 @@ from app.models.kb_entry import KBEntry
 # ── Tenant ID (new, unique for SwiftRoute) ───────────────────────────────────
 TENANT_ID = uuid.UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
 TENANT_NAME = "SwiftRoute Logistics Pvt Ltd"
-DEFAULT_PASSWORD = "Clario@2026!"
+from app.core.seed_guard import require_seed_password  # noqa: E402
+
+DEFAULT_PASSWORD = require_seed_password()  # I-07: from SEED_PASSWORD, DEBUG only
 
 
 def now(offset_days=0, offset_hours=0):

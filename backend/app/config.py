@@ -1,6 +1,6 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
-from typing import List
+from typing import List, Optional
 
 
 class Settings(BaseSettings):
@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     # AI / Ollama
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "llama3.1:latest"
+    OLLAMA_MODEL: str = "llama3.1:8b"
     AI_TIMEOUT_SECONDS: int = 30
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
 
@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     PRO_AGENT_LIMIT: int = 15
     PREMIUM_AGENT_LIMIT: int = 999999
 
+    # Reverse proxy: trust X-Real-IP / last X-Forwarded-For hop (set by our nginx) for rate limiting.
+    # Set to false if the backend port is reachable directly by clients.
+    TRUST_PROXY_HEADERS: bool = True
+
+    # Demo seed scripts only (never used by the app itself)
+    SEED_PASSWORD: str = ""
+
     # CORS
     ALLOWED_ORIGINS: List[str] = ["http://localhost:3000"]
 
@@ -66,10 +73,48 @@ class Settings(BaseSettings):
     ZOHO_WEBHOOK_SECRET: str = ""
     HUBSPOT_WEBHOOK_SECRET: str = ""
     SHOPIFY_WEBHOOK_SECRET: str = ""
+    GENERIC_WEBHOOK_SECRET: str = ""
+    # Public base URL HubSpot calls (e.g. https://support.example.com); needed for v3 signatures behind a proxy
+    WEBHOOK_PUBLIC_BASE_URL: str = ""
 
     class Config:
         env_file = ".env"
         case_sensitive = True
+
+
+# Known placeholder / default values that must never be used as a JWT secret.
+_INSECURE_SECRET_KEYS = {
+    "change-me-in-production",
+    "your-super-secret-key-change-in-production",
+    "secret",
+    "changeme",
+    "change-me",
+}
+_MIN_SECRET_KEY_BYTES = 32
+
+
+def validate_secret_key(s: "Settings") -> Optional[str]:
+    """
+    Refuse to run with a default/placeholder or short SECRET_KEY (raises RuntimeError).
+    In DEBUG mode it returns a warning message instead, so local dev still boots.
+    Returns None when the key is acceptable.
+    """
+    key = s.SECRET_KEY or ""
+    problems = []
+    if key.strip().lower() in _INSECURE_SECRET_KEYS:
+        problems.append("SECRET_KEY is a known default/placeholder value")
+    if len(key.encode("utf-8")) < _MIN_SECRET_KEY_BYTES:
+        problems.append(f"SECRET_KEY is shorter than {_MIN_SECRET_KEY_BYTES} bytes")
+    if not problems:
+        return None
+
+    msg = (
+        "; ".join(problems)
+        + ". Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    )
+    if s.DEBUG:
+        return "INSECURE SECRET_KEY - allowed only because DEBUG=true. " + msg
+    raise RuntimeError("Refusing to start: " + msg)
 
 
 @lru_cache()

@@ -20,7 +20,9 @@ from app.core.security import hash_password
 DEMO_TENANT_ID = uuid.UUID("0c1ef5be-4fde-4bf7-ae8e-3f56cb174828")
 PLATFORM_TENANT_SLUG = "platform-system"
 DEMO_TENANT_SLUG = "demo-company"
-DEFAULT_PASSWORD = "Clario@2026!"
+from app.core.seed_guard import require_seed_password  # noqa: E402
+
+DEFAULT_PASSWORD = require_seed_password()  # I-07: from SEED_PASSWORD, DEBUG only
 
 
 async def seed():

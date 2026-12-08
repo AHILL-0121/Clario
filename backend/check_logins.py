@@ -1,6 +1,8 @@
-import urllib.request, json
+import os, sys, urllib.request, json
 BASE = "http://localhost:8000/api"
-PASSWORD = "Clario@2026!"
+PASSWORD = os.environ.get("SEED_PASSWORD", "")  # I-07: same value the seed scripts used
+if not PASSWORD:
+    sys.exit("Set SEED_PASSWORD to the demo password used when seeding.")
 
 for email in [
     "admin@platform.com",
