@@ -35,7 +35,14 @@ data/faiss_index/
 # Markdown files (except README)
 *.md
 !README.md
+!.github/**/*.md
+
+# TypeScript build cache
+*.tsbuildinfo
 
 # Misc
 .DS_Store
 Thumbs.db
+
+clario-meridian.html
+/plan
